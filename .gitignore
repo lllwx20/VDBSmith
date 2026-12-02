@@ -7,8 +7,11 @@ venv/
 build/
 dist/
 
-# Local fuzz runs and archived outcomes
-output/
+# Local fuzz runs and archived outcomes.
+# Design/paper docs live under output/ too (README points at output/FRAMEWORK.md),
+# so keep the top-level markdown and ignore everything else there.
+output/*
+!output/*.md
 runs/
 *.log
 
