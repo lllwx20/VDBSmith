@@ -31,3 +31,8 @@ probe-*/
 # OS files
 Thumbs.db
 .DS_Store
+
+# Presentation decks and talk scripts (kept locally, not published)
+/ppt/
+/VDBSmith-项目沟通/
+/VDBSmith-项目沟通-详版/
