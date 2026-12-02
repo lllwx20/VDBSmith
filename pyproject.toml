@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vdbsmith"
+version = "0.1.0"
+description = "Layered, coverage-guided query workload generator for vector databases"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+# Test-time only: property-based tests search for counterexamples and shrink them
+# automatically. Nothing under src/ imports these.
+dev = ["hypothesis>=6.168"]
+
+[project.scripts]
+vdbsmith = "vdbsmith.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

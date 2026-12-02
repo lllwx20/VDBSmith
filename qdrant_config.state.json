@@ -1,0 +1,27 @@
+{
+  "vdb": "qdrant",
+  "connection": {
+    "uri": "http://127.0.0.1:6333",
+    "token": "",
+    "timeout": 30
+  },
+  "dataset": {
+    "collection": "vdbfuzz_qdrant_state",
+    "primary_field": "id",
+    "named_vectors": true,
+    "vector_fields": [
+      {"name": "embedding", "dimension": 128, "metric": "COSINE"},
+      {"name": "image_dense", "dimension": 32, "metric": "DOT"}
+    ],
+    "scalar_fields": {
+      "doc_id": "int",
+      "price": "int",
+      "category": "string"
+    },
+    "group_field": {"name": "doc_id", "groups": 30},
+    "row_count": 100,
+    "batch_size": 50,
+    "seed": 7,
+    "distribution": "uniform"
+  }
+}

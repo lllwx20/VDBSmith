@@ -1,0 +1,35 @@
+{
+  "connection": {
+    "uri": "http://172.29.7.236:19530",
+    "token": "root:Milvus",
+    "database": "default",
+    "timeout": 30
+  },
+  "dataset": {
+    "collection": "vdbfuzz_matrix_json_array_nulls",
+    "primary_field": "id",
+    "vector_fields": [
+      {
+        "name": "embedding",
+        "dimension": 32,
+        "metric": "COSINE"
+      }
+    ],
+    "row_count": 1200,
+    "batch_size": 300,
+    "seed": 11,
+    "distribution": "nulls",
+    "scalar_fields": {
+      "doc_id": "int",
+      "price": "int",
+      "category": "string"
+    },
+    "json_fields": [
+      "meta"
+    ],
+    "array_fields": {
+      "tags": "string",
+      "nums": "int"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "connection": {
+    "uri": "http://localhost:19530",
+    "token": "root:Milvus",
+    "database": "default",
+    "timeout": 30
+  },
+  "dataset": {
+    "collection": "vdbfuzz_demo",
+    "primary_field": "id",
+    "vector_field": "embedding",
+    "dimension": 128,
+    "row_count": 1000,
+    "batch_size": 100,
+    "seed": 7,
+    "metric": "COSINE",
+    "scalar_fields": {
+      "year": "int",
+      "category": "string",
+      "active": "bool"
+    }
+  }
+}

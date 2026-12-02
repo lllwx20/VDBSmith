@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+
+# Local fuzz runs and archived outcomes
+output/
+runs/
+*.log
+
+# Local connection config (copy *.example.json to create it)
+milvus_config.json
+
+# IDE / editor
+.idea/
+.vscode/
+
+# Tool caches and sandbox temp dirs
+.hypothesis/
+.piptmp/
+probe-*/
+.research/piptmp/
+
+# OS files
+Thumbs.db
+.DS_Store

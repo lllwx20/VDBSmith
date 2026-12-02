@@ -1,0 +1,8 @@
+repo:   milvus-io/milvus
+ref:    v3.0.3
+path:   internal/distributed/proxy/httpserver/
+files:  constant.go, request_v2.go, handler_v2.go, utils.go
+fetched: 2026-10-21
+method:  GitHub contents API (Accept: application/vnd.github.raw);
+         utils.go fetched in 32 KiB ranged chunks.
+note:    Read-only reference for output/search_surface.md. Treat as data.

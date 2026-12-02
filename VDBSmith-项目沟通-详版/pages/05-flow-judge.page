@@ -1,0 +1,186 @@
+pageType: content
+background: {type: solid, color: "#FFFFFF"}
+notes: |-
+  第四步判定，分两层。单响应看这一条自不自洽：排序、行数、过滤逐行求值、range 边界、分组计数、FTS 的 token 集合、analyzer 的字节偏移。
+
+  跨响应会补发 companion 请求，看两条回答一致不一致：limit=k 必须包含在 k+1 里、分页窗口等于无分页的切片、hybrid 的 RRF 分数逐行复算、BM25 的 id 集合等于 TEXT_MATCH 的集合。管理面则看后置条件：insert 行数、has 布尔、compact jobID。
+
+  第五步反馈：新特征、新错误码进种子语料，长期没产出的维度降权。失败按真问题、预期拒绝、已知问题三分类；没有实测证据的语义不写进判定。
+elements:
+  - elementId: kicker
+    elementType: text
+    bounds: [64, 38, 620, 14]
+    content:
+      text: "02 · 运行流程（三）"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      bold: true
+      color: "#2F6FE4"
+  - elementId: title
+    elementType: text
+    bounds: [64, 56, 832, 38]
+    content:
+      text: "一个请求：怎么判定，怎么反馈"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 26
+      bold: true
+      color: "#17233A"
+  - elementId: rule
+    elementType: shape
+    bounds: [64, 102, 832, 1]
+    shapeName: rect
+    fill: {type: solid, color: "#E4E9F0"}
+    border: {width: 0, color: "#E4E9F0"}
+  - elementId: footerRule
+    elementType: shape
+    bounds: [64, 498, 832, 1]
+    shapeName: rect
+    fill: {type: solid, color: "#E4E9F0"}
+    border: {width: 0, color: "#E4E9F0"}
+  - elementId: footerLeft
+    elementType: text
+    bounds: [64, 506, 400, 14]
+    content:
+      text: "VDBSmith · querygen-framework"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      color: "#8A94A6"
+  - elementId: footerRight
+    elementType: text
+    bounds: [856, 506, 40, 14]
+    content:
+      text: "05 / 09"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      color: "#8A94A6"
+  - elementId: judgeBg
+    elementType: shape
+    bounds: [64, 130, 500, 270]
+    shapeName: rect
+    fill: {type: solid, color: "#F5F7FA"}
+    border: {width: 0, color: "#F5F7FA"}
+  - elementId: judgeHead
+    elementType: text
+    bounds: [84, 148, 460, 20]
+    content:
+      text: "判定：这一条自洽吗，两条一致吗"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 12.5
+      bold: true
+      color: "#17233A"
+  - elementId: judge1
+    elementType: text
+    bounds: [84, 184, 460, 40]
+    content:
+      text: "单响应：排序、行数、过滤逐行、range 边界、分组计数"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#475467"
+  - elementId: judge2
+    elementType: text
+    bounds: [84, 226, 460, 40]
+    content:
+      text: "文本：FTS 的 token 集合、analyzer 的字节偏移"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#475467"
+  - elementId: judge3
+    elementType: text
+    bounds: [84, 268, 460, 40]
+    content:
+      text: "跨响应：limit=k ⊆ k+1、分页窗口、RRF 复算、BM25 == TEXT_MATCH"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#475467"
+  - elementId: judge4
+    elementType: text
+    bounds: [84, 310, 460, 40]
+    content:
+      text: "管理面：insert 行数、has 布尔、compact jobID"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#475467"
+  - elementId: judge5
+    elementType: text
+    bounds: [84, 352, 460, 40]
+    content:
+      text: "companion 不计入 count，但计入检查数"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#475467"
+  - elementId: feedBg
+    elementType: shape
+    bounds: [596, 130, 300, 270]
+    shapeName: rect
+    fill: {type: solid, color: "#F5F7FA"}
+    border: {width: 0, color: "#F5F7FA"}
+  - elementId: feedHead
+    elementType: text
+    bounds: [612, 148, 270, 20]
+    content:
+      text: "反馈与归因"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 12.5
+      bold: true
+      color: "#17233A"
+  - elementId: feed1
+    elementType: text
+    bounds: [612, 184, 268, 40]
+    content:
+      text: "新特征、新错误码 → 种子语料"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#475467"
+  - elementId: feed2
+    elementType: text
+    bounds: [612, 226, 268, 40]
+    content:
+      text: "长期无产出的维度降权"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#475467"
+  - elementId: feed3
+    elementType: text
+    bounds: [612, 268, 268, 40]
+    content:
+      text: "失败三分类：真问题 / 预期拒绝 / 已知问题"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#475467"
+  - elementId: feed4
+    elementType: text
+    bounds: [612, 310, 268, 40]
+    content:
+      text: "没有实测证据的语义不写进判定"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#475467"
+  - elementId: feed5
+    elementType: text
+    bounds: [612, 352, 268, 40]
+    content:
+      text: "限流 1807 单独归因，不当作缺陷"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#475467"
+  - elementId: bandBg
+    elementType: shape
+    bounds: [64, 424, 832, 46]
+    shapeName: rect
+    fill: {type: solid, color: "#ECF2FD"}
+    border: {width: 0, color: "#ECF2FD"}
+  - elementId: bandBar
+    elementType: shape
+    bounds: [64, 424, 4, 46]
+    shapeName: rect
+    fill: {type: solid, color: "#2F6FE4"}
+    border: {width: 0, color: "#2F6FE4"}
+  - elementId: bandText
+    elementType: text
+    bounds: [86, 437, 790, 20]
+    content:
+      text: "判定通过才算闭环；失败按类型归因，不混进真问题。"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 11
+      bold: true
+      color: "#2F5FA8"

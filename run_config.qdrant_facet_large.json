@@ -1,0 +1,14 @@
+{
+  "vdb": "qdrant",
+  "config": "qdrant_config.large.json",
+  "phase": "random",
+  "count": 300,
+  "seed": 7,
+  "send": true,
+  "profile": true,
+  "facet_rate": 1.0,
+  "facet_filter_rate": 0.5,
+  "facet_exact_rate": 0.0,
+  "hybrid_rate": 0.0,
+  "output_dir": "output/qdrant-facet-large-approx"
+}

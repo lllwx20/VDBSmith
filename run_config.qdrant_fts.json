@@ -1,0 +1,14 @@
+{
+  "vdb": "qdrant",
+  "config": "qdrant_config.fts.json",
+  "phase": "random",
+  "count": 100,
+  "seed": 7,
+  "send": true,
+  "profile": true,
+  "fts_rate": 1.0,
+  "hybrid_rate": 0.0,
+  "facet_rate": 0.0,
+  "scalar_query_rate": 0.0,
+  "output_dir": "output/qdrant-fts"
+}

@@ -1,0 +1,13 @@
+version: v2
+title: VDBSmith 项目沟通 详版
+size: [960, 540]
+pages:
+  - pages/01-cover.page
+  - pages/02-evolution.page
+  - pages/03-flow-run.page
+  - pages/04-flow-generate.page
+  - pages/05-flow-judge.page
+  - pages/06-surfaces.page
+  - pages/07-effects.page
+  - pages/08-coverage-measured.page
+  - pages/09-coverage-compare.page

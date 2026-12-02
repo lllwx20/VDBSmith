@@ -1,0 +1,233 @@
+pageType: content
+background: {type: solid, color: "#FFFFFF"}
+notes: |-
+  三个已经被上游接收的问题：filtered range 越界，上游复现并 assign；空 hybrid 结果 1805，定位到 rerank 空结果分支，已经修复；REST query 接受 limit=-1，参数映射缺陷，已被接收。
+
+  这三个里 filtered-range 最值得跟，因为它是结果错误，不是提示信息的问题。
+elements:
+  - elementId: kicker
+    elementType: text
+    bounds: [64, 38, 620, 14]
+    content:
+      text: "04 · 当前效果"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      bold: true
+      color: "#2F6FE4"
+  - elementId: title
+    elementType: text
+    bounds: [64, 56, 832, 38]
+    content:
+      text: "3 个问题被上游接收"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 26
+      bold: true
+      color: "#17233A"
+  - elementId: rule
+    elementType: shape
+    bounds: [64, 102, 832, 1]
+    shapeName: rect
+    fill: {type: solid, color: "#E4E9F0"}
+    border: {width: 0, color: "#E4E9F0"}
+  - elementId: footerRule
+    elementType: shape
+    bounds: [64, 498, 832, 1]
+    shapeName: rect
+    fill: {type: solid, color: "#E4E9F0"}
+    border: {width: 0, color: "#E4E9F0"}
+  - elementId: footerLeft
+    elementType: text
+    bounds: [64, 506, 400, 14]
+    content:
+      text: "VDBSmith · querygen-framework"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      color: "#8A94A6"
+  - elementId: footerRight
+    elementType: text
+    bounds: [856, 506, 40, 14]
+    content:
+      text: "07 / 09"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      color: "#8A94A6"
+  - elementId: card1Bg
+    elementType: shape
+    bounds: [64, 132, 832, 92]
+    shapeName: rect
+    fill: {type: solid, color: "#FFFFFF"}
+    border: {width: 1, color: "#E4E9F0"}
+  - elementId: card1Bar
+    elementType: shape
+    bounds: [64, 132, 3, 92]
+    shapeName: rect
+    fill: {type: solid, color: "#C2410C"}
+    border: {width: 0, color: "#C2410C"}
+  - elementId: card1Num
+    elementType: text
+    bounds: [88, 148, 30, 14]
+    content:
+      text: "01"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      bold: true
+      color: "#C2410C"
+  - elementId: card1Title
+    elementType: text
+    bounds: [88, 168, 520, 24]
+    content:
+      text: "filtered range 越界"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 15
+      bold: true
+      color: "#17233A"
+  - elementId: card1Evidence
+    elementType: text
+    bounds: [88, 198, 560, 18]
+    content:
+      text: "重启后稳定复现；加 range_filter 即消失"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#475467"
+  - elementId: card1Chip
+    elementType: shape
+    bounds: [688, 162, 180, 30]
+    shapeName: rect
+    fill: {type: solid, color: "#FDF0E7"}
+    border: {width: 0, color: "#FDF0E7"}
+  - elementId: card1Status
+    elementType: text
+    bounds: [702, 169, 160, 18]
+    content:
+      text: "已接收"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10
+      bold: true
+      color: "#C2410C"
+  - elementId: card2Bg
+    elementType: shape
+    bounds: [64, 236, 832, 92]
+    shapeName: rect
+    fill: {type: solid, color: "#FFFFFF"}
+    border: {width: 1, color: "#E4E9F0"}
+  - elementId: card2Bar
+    elementType: shape
+    bounds: [64, 236, 3, 92]
+    shapeName: rect
+    fill: {type: solid, color: "#0F766E"}
+    border: {width: 0, color: "#0F766E"}
+  - elementId: card2Num
+    elementType: text
+    bounds: [88, 252, 30, 14]
+    content:
+      text: "02"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      bold: true
+      color: "#0F766E"
+  - elementId: card2Title
+    elementType: text
+    bounds: [88, 272, 520, 24]
+    content:
+      text: "空 hybrid 结果 → 1805"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 15
+      bold: true
+      color: "#17233A"
+  - elementId: card2Evidence
+    elementType: text
+    bounds: [88, 302, 560, 18]
+    content:
+      text: "定位到 rerank 空结果分支；上游已修复"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#475467"
+  - elementId: card2Chip
+    elementType: shape
+    bounds: [688, 266, 180, 30]
+    shapeName: rect
+    fill: {type: solid, color: "#E6F4F1"}
+    border: {width: 0, color: "#E6F4F1"}
+  - elementId: card2Status
+    elementType: text
+    bounds: [702, 273, 160, 18]
+    content:
+      text: "已接收 · 已修复"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10
+      bold: true
+      color: "#0F766E"
+  - elementId: card3Bg
+    elementType: shape
+    bounds: [64, 340, 832, 92]
+    shapeName: rect
+    fill: {type: solid, color: "#FFFFFF"}
+    border: {width: 1, color: "#E4E9F0"}
+  - elementId: card3Bar
+    elementType: shape
+    bounds: [64, 340, 3, 92]
+    shapeName: rect
+    fill: {type: solid, color: "#C2410C"}
+    border: {width: 0, color: "#C2410C"}
+  - elementId: card3Num
+    elementType: text
+    bounds: [88, 356, 30, 14]
+    content:
+      text: "03"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      bold: true
+      color: "#C2410C"
+  - elementId: card3Title
+    elementType: text
+    bounds: [88, 376, 520, 24]
+    content:
+      text: "REST query 接受 limit = -1"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 15
+      bold: true
+      color: "#17233A"
+  - elementId: card3Evidence
+    elementType: text
+    bounds: [88, 406, 560, 18]
+    content:
+      text: "参数映射缺陷；负值被当成未提供"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#475467"
+  - elementId: card3Chip
+    elementType: shape
+    bounds: [688, 370, 180, 30]
+    shapeName: rect
+    fill: {type: solid, color: "#FDF0E7"}
+    border: {width: 0, color: "#FDF0E7"}
+  - elementId: card3Status
+    elementType: text
+    bounds: [702, 377, 160, 18]
+    content:
+      text: "已接收"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10
+      bold: true
+      color: "#C2410C"
+  - elementId: takeBg
+    elementType: shape
+    bounds: [64, 452, 832, 42]
+    shapeName: rect
+    fill: {type: solid, color: "#ECF2FD"}
+    border: {width: 0, color: "#ECF2FD"}
+  - elementId: takeBar
+    elementType: shape
+    bounds: [64, 452, 4, 42]
+    shapeName: rect
+    fill: {type: solid, color: "#2F6FE4"}
+    border: {width: 0, color: "#2F6FE4"}
+  - elementId: takeText
+    elementType: text
+    bounds: [86, 463, 790, 20]
+    content:
+      text: "三个问题里，filtered-range 是结果错误，最值得继续跟。"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 11
+      bold: true
+      color: "#2F5FA8"

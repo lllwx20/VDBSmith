@@ -1,0 +1,14 @@
+{
+  "vdb": "qdrant",
+  "config": "qdrant_config.example.json",
+  "phase": "random",
+  "count": 300,
+  "seed": 7,
+  "send": true,
+  "profile": true,
+  "group_rate": 0.6,
+  "hybrid_rate": 0.0,
+  "scalar_query_rate": 0.1,
+  "oracle_rate": 0.5,
+  "output_dir": "output/qdrant-group"
+}

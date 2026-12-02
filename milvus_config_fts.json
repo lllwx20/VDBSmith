@@ -1,0 +1,41 @@
+{
+  "connection": {
+    "uri": "http://172.29.7.236:19530",
+    "token": "root:Milvus",
+    "database": "default",
+    "timeout": 30
+  },
+  "dataset": {
+    "collection": "vdbfuzz_p2_fts",
+    "primary_field": "id",
+    "vector_fields": [
+      {"name": "embedding", "dimension": 128, "metric": "COSINE"},
+      {"name": "image_dense", "dimension": 32, "metric": "IP"}
+    ],
+    "text_fields": [
+      {
+        "name": "text",
+        "max_length": 512,
+        "analyzer_params": {"type": "standard"},
+        "enable_match": true,
+        "function_output": "text_sparse"
+      },
+      {
+        "name": "text_en",
+        "max_length": 512,
+        "analyzer_params": {"type": "english"},
+        "enable_match": true,
+        "function_output": "text_en_sparse"
+      }
+    ],
+    "row_count": 1200,
+    "batch_size": 100,
+    "seed": 17,
+    "scalar_fields": {
+      "doc_id": "int",
+      "price": "int",
+      "category": "string"
+    },
+    "group_field": {"name": "doc_id", "groups": 30}
+  }
+}

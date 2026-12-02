@@ -1,0 +1,286 @@
+pageType: content
+background: {type: solid, color: "#FFFFFF"}
+notes: |-
+  最开始我想做的是蜕变测试：同一个查询换一种等价写法，结果应该一样。但马上遇到一个问题——如果查询生成不可靠，等价关系根本无从谈起。所以我先退一步做查询生成。
+
+  生成做到一定程度后发现，光有合法请求不够，边界、随机、可复现都要补上，于是把生成完善。
+
+  再往下走，我发现向量数据库搜索和查询的可变参数其实不算多，只盯着参数覆盖，收益很快见顶。所以转向覆盖更多搜索类型：混合检索、分面、全文、文本分析，最后连管理面也纳进来。
+
+  当生成、执行、判定、反馈闭环跑通以后，它自然就变成了一个 fuzz 工具。所以现在是 fuzz 工具，但起点是蜕变测试，中间每一步都是被上一个问题推着走的。
+elements:
+  - elementId: kicker
+    elementType: text
+    bounds: [64, 38, 620, 14]
+    content:
+      text: "01 · 演进"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      bold: true
+      color: "#2F6FE4"
+  - elementId: title
+    elementType: text
+    bounds: [64, 56, 832, 38]
+    content:
+      text: "起点是蜕变测试，落点是一个 fuzz 工具"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 26
+      bold: true
+      color: "#17233A"
+  - elementId: rule
+    elementType: shape
+    bounds: [64, 102, 832, 1]
+    shapeName: rect
+    fill: {type: solid, color: "#E4E9F0"}
+    border: {width: 0, color: "#E4E9F0"}
+  - elementId: footerRule
+    elementType: shape
+    bounds: [64, 498, 832, 1]
+    shapeName: rect
+    fill: {type: solid, color: "#E4E9F0"}
+    border: {width: 0, color: "#E4E9F0"}
+  - elementId: footerLeft
+    elementType: text
+    bounds: [64, 506, 400, 14]
+    content:
+      text: "VDBSmith · querygen-framework"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      color: "#8A94A6"
+  - elementId: footerRight
+    elementType: text
+    bounds: [856, 506, 40, 14]
+    content:
+      text: "02 / 09"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      color: "#8A94A6"
+  - elementId: stage1Bg
+    elementType: shape
+    bounds: [64, 150, 150, 130]
+    shapeName: rect
+    fill: {type: solid, color: "#F5F7FA"}
+    border: {width: 0, color: "#F5F7FA"}
+  - elementId: stage1Num
+    elementType: text
+    bounds: [80, 164, 60, 24]
+    content:
+      text: "01"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 18
+      bold: true
+      color: "#2F6FE4"
+  - elementId: stage1Label
+    elementType: text
+    bounds: [80, 196, 122, 24]
+    content:
+      text: "想做蜕变测试"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 13.5
+      bold: true
+      color: "#17233A"
+  - elementId: stage1Sub
+    elementType: text
+    bounds: [80, 226, 122, 44]
+    content:
+      text: "同义查询，结果应当一致"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      color: "#667085"
+  - elementId: stage1Arrow
+    elementType: text
+    bounds: [215, 204, 18, 20]
+    content:
+      text: "→"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 12
+      color: "#98A6BE"
+  - elementId: stage2Bg
+    elementType: shape
+    bounds: [234, 150, 150, 130]
+    shapeName: rect
+    fill: {type: solid, color: "#F5F7FA"}
+    border: {width: 0, color: "#F5F7FA"}
+  - elementId: stage2Num
+    elementType: text
+    bounds: [250, 164, 60, 24]
+    content:
+      text: "02"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 18
+      bold: true
+      color: "#2F6FE4"
+  - elementId: stage2Label
+    elementType: text
+    bounds: [250, 196, 122, 24]
+    content:
+      text: "先做查询生成"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 13.5
+      bold: true
+      color: "#17233A"
+  - elementId: stage2Sub
+    elementType: text
+    bounds: [250, 226, 122, 44]
+    content:
+      text: "没有可靠输入，就无从等价"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      color: "#667085"
+  - elementId: stage2Arrow
+    elementType: text
+    bounds: [385, 204, 18, 20]
+    content:
+      text: "→"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 12
+      color: "#98A6BE"
+  - elementId: stage3Bg
+    elementType: shape
+    bounds: [404, 150, 150, 130]
+    shapeName: rect
+    fill: {type: solid, color: "#F5F7FA"}
+    border: {width: 0, color: "#F5F7FA"}
+  - elementId: stage3Num
+    elementType: text
+    bounds: [420, 164, 60, 24]
+    content:
+      text: "03"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 18
+      bold: true
+      color: "#2F6FE4"
+  - elementId: stage3Label
+    elementType: text
+    bounds: [420, 196, 122, 24]
+    content:
+      text: "把生成做完善"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 13.5
+      bold: true
+      color: "#17233A"
+  - elementId: stage3Sub
+    elementType: text
+    bounds: [420, 226, 122, 44]
+    content:
+      text: "边界、随机、可复现"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      color: "#667085"
+  - elementId: stage3Arrow
+    elementType: text
+    bounds: [555, 204, 18, 20]
+    content:
+      text: "→"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 12
+      color: "#98A6BE"
+  - elementId: stage4Bg
+    elementType: shape
+    bounds: [574, 150, 150, 130]
+    shapeName: rect
+    fill: {type: solid, color: "#F5F7FA"}
+    border: {width: 0, color: "#F5F7FA"}
+  - elementId: stage4Num
+    elementType: text
+    bounds: [590, 164, 60, 24]
+    content:
+      text: "04"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 18
+      bold: true
+      color: "#2F6FE4"
+  - elementId: stage4Label
+    elementType: text
+    bounds: [590, 196, 122, 24]
+    content:
+      text: "覆盖更多搜索"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 13.5
+      bold: true
+      color: "#17233A"
+  - elementId: stage4Sub
+    elementType: text
+    bounds: [590, 226, 122, 44]
+    content:
+      text: "参数空间有限，就扩类型"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      color: "#667085"
+  - elementId: stage4Arrow
+    elementType: text
+    bounds: [725, 204, 18, 20]
+    content:
+      text: "→"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 12
+      color: "#98A6BE"
+  - elementId: stage5Bg
+    elementType: shape
+    bounds: [744, 150, 150, 130]
+    shapeName: rect
+    fill: {type: solid, color: "#ECF2FD"}
+    border: {width: 0, color: "#ECF2FD"}
+  - elementId: stage5Num
+    elementType: text
+    bounds: [760, 164, 60, 24]
+    content:
+      text: "05"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 18
+      bold: true
+      color: "#1E4FB8"
+  - elementId: stage5Label
+    elementType: text
+    bounds: [760, 196, 122, 24]
+    content:
+      text: "成为 fuzz 工具"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 13.5
+      bold: true
+      color: "#17233A"
+  - elementId: stage5Sub
+    elementType: text
+    bounds: [760, 226, 122, 44]
+    content:
+      text: "生成、执行、判定、反馈"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      color: "#667085"
+  - elementId: narrative1
+    elementType: text
+    bounds: [64, 312, 832, 24]
+    content:
+      text: "每一步都不是重做，而是补上上一阶段缺的能力：想验证等价 → 先有可靠查询 → 再把生成做扎实。"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 11.5
+      color: "#475467"
+  - elementId: narrative2
+    elementType: text
+    bounds: [64, 336, 832, 24]
+    content:
+      text: "参数空间有限，就转向更多搜索类型；闭环跑通之后，它自然成了一个 fuzz 工具。"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 11.5
+      color: "#475467"
+  - elementId: nowBg
+    elementType: shape
+    bounds: [64, 388, 832, 54]
+    shapeName: rect
+    fill: {type: solid, color: "#ECF2FD"}
+    border: {width: 0, color: "#ECF2FD"}
+  - elementId: nowBar
+    elementType: shape
+    bounds: [64, 388, 4, 54]
+    shapeName: rect
+    fill: {type: solid, color: "#2F6FE4"}
+    border: {width: 0, color: "#2F6FE4"}
+  - elementId: nowText
+    elementType: text
+    bounds: [86, 404, 790, 22]
+    content:
+      text: "现在的形态：可复现、可判定、可回归的查询面 fuzz 工具。"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 12
+      bold: true
+      color: "#2F5FA8"

@@ -1,0 +1,418 @@
+pageType: content
+background: {type: solid, color: "#FFFFFF"}
+notes: |-
+  和 VDBFuzz 比，全库 29.1% 对 15.3%，约 1.9 倍；REST 入口 29.6% 对 2.3%，DQL 44.4% 对 0%，表达式解析 29.9% 对 0%，querynode 37.0% 对 17.4%。
+
+  两组覆盖只重合 47.6%，基线独有的 945 条集中在 DDL 和管理面，所以是互补。
+
+  到这里项目的主线就讲完了。下一步是组合深化、数据模型面和协议层 / CI；这里想听您的意见：论文主线放 oracle 加覆盖率，还是缺陷发现；要不要把 filtered-range 放进 nightly 回归。
+elements:
+  - elementId: kicker
+    elementType: text
+    bounds: [64, 38, 620, 14]
+    content:
+      text: "05 · 覆盖率（二）"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      bold: true
+      color: "#2F6FE4"
+  - elementId: title
+    elementType: text
+    bounds: [64, 56, 832, 38]
+    content:
+      text: "对比 VDBFuzz：29.1% vs 15.3%"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 26
+      bold: true
+      color: "#17233A"
+  - elementId: rule
+    elementType: shape
+    bounds: [64, 102, 832, 1]
+    shapeName: rect
+    fill: {type: solid, color: "#E4E9F0"}
+    border: {width: 0, color: "#E4E9F0"}
+  - elementId: footerRule
+    elementType: shape
+    bounds: [64, 498, 832, 1]
+    shapeName: rect
+    fill: {type: solid, color: "#E4E9F0"}
+    border: {width: 0, color: "#E4E9F0"}
+  - elementId: footerLeft
+    elementType: text
+    bounds: [64, 506, 400, 14]
+    content:
+      text: "VDBSmith · querygen-framework"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      color: "#8A94A6"
+  - elementId: footerRight
+    elementType: text
+    bounds: [856, 506, 40, 14]
+    content:
+      text: "09 / 09"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      color: "#8A94A6"
+  - elementId: head1
+    elementType: text
+    bounds: [64, 128, 180, 16]
+    content:
+      text: "层"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      bold: true
+      color: "#7A8699"
+  - elementId: head2
+    elementType: text
+    bounds: [260, 128, 90, 16]
+    content:
+      text: "当前"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      bold: true
+      color: "#7A8699"
+  - elementId: head3
+    elementType: text
+    bounds: [360, 128, 100, 16]
+    content:
+      text: "VDBFuzz"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      bold: true
+      color: "#7A8699"
+  - elementId: head4
+    elementType: text
+    bounds: [470, 128, 80, 16]
+    content:
+      text: "差值"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      bold: true
+      color: "#7A8699"
+  - elementId: headRule
+    elementType: shape
+    bounds: [64, 146, 486, 1]
+    shapeName: rect
+    fill: {type: solid, color: "#E4E9F0"}
+    border: {width: 0, color: "#E4E9F0"}
+  - elementId: r1c1
+    elementType: text
+    bounds: [64, 160, 180, 18]
+    content:
+      text: "全库"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      bold: true
+      color: "#344054"
+  - elementId: r1c2
+    elementType: text
+    bounds: [260, 160, 90, 18]
+    content:
+      text: "29.1%"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      bold: true
+      color: "#2F6FE4"
+  - elementId: r1c3
+    elementType: text
+    bounds: [360, 160, 100, 18]
+    content:
+      text: "15.3%"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#344054"
+  - elementId: r1c4
+    elementType: text
+    bounds: [470, 160, 80, 18]
+    content:
+      text: "+13.8"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      bold: true
+      color: "#0F766E"
+  - elementId: r2c1
+    elementType: text
+    bounds: [64, 192, 180, 18]
+    content:
+      text: "REST 入口层"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#344054"
+  - elementId: r2c2
+    elementType: text
+    bounds: [260, 192, 90, 18]
+    content:
+      text: "29.6%"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      bold: true
+      color: "#2F6FE4"
+  - elementId: r2c3
+    elementType: text
+    bounds: [360, 192, 100, 18]
+    content:
+      text: "2.3%"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#344054"
+  - elementId: r2c4
+    elementType: text
+    bounds: [470, 192, 80, 18]
+    content:
+      text: "+27.3"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      bold: true
+      color: "#0F766E"
+  - elementId: r3c1
+    elementType: text
+    bounds: [64, 224, 180, 18]
+    content:
+      text: "handler_v2.go"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#344054"
+  - elementId: r3c2
+    elementType: text
+    bounds: [260, 224, 90, 18]
+    content:
+      text: "40.5%"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      bold: true
+      color: "#2F6FE4"
+  - elementId: r3c3
+    elementType: text
+    bounds: [360, 224, 100, 18]
+    content:
+      text: "5.4%"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#344054"
+  - elementId: r3c4
+    elementType: text
+    bounds: [470, 224, 80, 18]
+    content:
+      text: "+35.1"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      bold: true
+      color: "#0F766E"
+  - elementId: r4c1
+    elementType: text
+    bounds: [64, 256, 180, 18]
+    content:
+      text: "DQL 任务层"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#344054"
+  - elementId: r4c2
+    elementType: text
+    bounds: [260, 256, 90, 18]
+    content:
+      text: "44.4%"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      bold: true
+      color: "#2F6FE4"
+  - elementId: r4c3
+    elementType: text
+    bounds: [360, 256, 100, 18]
+    content:
+      text: "0.0%"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#344054"
+  - elementId: r4c4
+    elementType: text
+    bounds: [470, 256, 80, 18]
+    content:
+      text: "+44.4"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      bold: true
+      color: "#0F766E"
+  - elementId: r5c1
+    elementType: text
+    bounds: [64, 288, 180, 18]
+    content:
+      text: "task_search.go"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#344054"
+  - elementId: r5c2
+    elementType: text
+    bounds: [260, 288, 90, 18]
+    content:
+      text: "54.1%"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      bold: true
+      color: "#2F6FE4"
+  - elementId: r5c3
+    elementType: text
+    bounds: [360, 288, 100, 18]
+    content:
+      text: "0.0%"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#344054"
+  - elementId: r5c4
+    elementType: text
+    bounds: [470, 288, 80, 18]
+    content:
+      text: "+54.1"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      bold: true
+      color: "#0F766E"
+  - elementId: r6c1
+    elementType: text
+    bounds: [64, 320, 180, 18]
+    content:
+      text: "表达式解析层"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#344054"
+  - elementId: r6c2
+    elementType: text
+    bounds: [260, 320, 90, 18]
+    content:
+      text: "29.9%"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      bold: true
+      color: "#2F6FE4"
+  - elementId: r6c3
+    elementType: text
+    bounds: [360, 320, 100, 18]
+    content:
+      text: "0.0%"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#344054"
+  - elementId: r6c4
+    elementType: text
+    bounds: [470, 320, 80, 18]
+    content:
+      text: "+29.9"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      bold: true
+      color: "#0F766E"
+  - elementId: r7c1
+    elementType: text
+    bounds: [64, 352, 180, 18]
+    content:
+      text: "querynodev2"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#344054"
+  - elementId: r7c2
+    elementType: text
+    bounds: [260, 352, 90, 18]
+    content:
+      text: "37.0%"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      bold: true
+      color: "#2F6FE4"
+  - elementId: r7c3
+    elementType: text
+    bounds: [360, 352, 100, 18]
+    content:
+      text: "17.4%"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#344054"
+  - elementId: r7c4
+    elementType: text
+    bounds: [470, 352, 80, 18]
+    content:
+      text: "+19.6"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      bold: true
+      color: "#0F766E"
+  - elementId: cmpBg
+    elementType: shape
+    bounds: [580, 128, 316, 240]
+    shapeName: rect
+    fill: {type: solid, color: "#F5F7FA"}
+    border: {width: 0, color: "#F5F7FA"}
+  - elementId: cmpBig
+    elementType: text
+    bounds: [596, 148, 200, 56]
+    content:
+      text: "1.9×"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 40
+      bold: true
+      color: "#2F6FE4"
+  - elementId: cmpBigLabel
+    elementType: text
+    bounds: [596, 202, 280, 16]
+    content:
+      text: "约为基线 VDBFuzz"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 9.5
+      color: "#667085"
+  - elementId: cmpRule
+    elementType: shape
+    bounds: [596, 224, 284, 1]
+    shapeName: rect
+    fill: {type: solid, color: "#E4E9F0"}
+    border: {width: 0, color: "#E4E9F0"}
+  - elementId: cmp1
+    elementType: text
+    bounds: [596, 240, 284, 32]
+    content:
+      text: "· 覆盖集合 47.6% 重合，互补而非包含。"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#475467"
+  - elementId: cmp2
+    elementType: text
+    bounds: [596, 276, 284, 32]
+    content:
+      text: "· 基线独有 945 条语句全在 DDL / 管理面。"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#475467"
+  - elementId: cmp3
+    elementType: text
+    bounds: [596, 312, 284, 32]
+    content:
+      text: "· 请求链路越深，差距越明显。"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 10.5
+      color: "#475467"
+  - elementId: takeBg
+    elementType: shape
+    bounds: [64, 396, 832, 50]
+    shapeName: rect
+    fill: {type: solid, color: "#ECF2FD"}
+    border: {width: 0, color: "#ECF2FD"}
+  - elementId: takeBar
+    elementType: shape
+    bounds: [64, 396, 4, 50]
+    shapeName: rect
+    fill: {type: solid, color: "#2F6FE4"}
+    border: {width: 0, color: "#2F6FE4"}
+  - elementId: takeText
+    elementType: text
+    bounds: [86, 410, 790, 22]
+    content:
+      text: "测到的不只是服务没崩，而是请求真的走进了 REST → DQL → 表达式 → 执行引擎。"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 11
+      bold: true
+      color: "#2F5FA8"
+  - elementId: foot
+    elementType: text
+    bounds: [64, 460, 832, 30]
+    content:
+      text: "当前列按本次 29.1% profile 重算；基线列沿用同构建上一轮对比口径。"
+      fontFamily: {latin: Arial, ea: Microsoft YaHei, mac: PingFang SC, win: Microsoft YaHei}
+      fontSize: 8.5
+      color: "#98A2B3"

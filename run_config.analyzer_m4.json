@@ -1,0 +1,23 @@
+{
+  "vdb": "milvus",
+  "config": "milvus_config_m4.json",
+  "phase": "random",
+  "count": 300,
+  "seed": 2028,
+  "profile": true,
+  "send": true,
+  "oracle_rate": 1.0,
+  "scalar_query_rate": 0.0,
+  "query_agg_rate": 0.0,
+  "expr_param_rate": 0.0,
+  "group_rate": 0.0,
+  "hybrid_rate": 0.0,
+  "search_agg_rate": 0.0,
+  "analyzer_rate": 1.0,
+  "fts_rate": 0.0,
+  "negative_rate": 0.1,
+  "selectivity_rate": 0.2,
+  "text_match_rate": 0.0,
+  "scheduling": false,
+  "output_dir": "output/analyzer-m4"
+}

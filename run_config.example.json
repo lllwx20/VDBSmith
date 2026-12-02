@@ -1,0 +1,18 @@
+{
+  "vdb": "milvus",
+  "config": "milvus_config_1026.json",
+  "phase": "random",
+  "count": 10000,
+  "seed": 2026,
+  "profile": true,
+  "send": true,
+  "oracle_rate": 0.5,
+  "scalar_query_rate": 0.3,
+  "query_agg_rate": 0.5,
+  "expr_param_rate": 0.5,
+  "analyzer_rate": 0.0,
+  "fts_rate": 0.0,
+  "negative_rate": 0.0,
+  "selectivity_rate": 0.0,
+  "output_dir": "output/run"
+}

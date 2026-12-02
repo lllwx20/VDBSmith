@@ -1,0 +1,33 @@
+{
+  "connection": {
+    "uri": "http://172.29.7.236:19530",
+    "token": "root:Milvus",
+    "database": "default",
+    "timeout": 30
+  },
+  "dataset": {
+    "primary_field": "id",
+    "vector_fields": [
+      {
+        "name": "embedding",
+        "dimension": 32,
+        "metric": "COSINE"
+      }
+    ],
+    "batch_size": 300,
+    "seed": 11,
+    "scalar_fields": {
+      "doc_id": "int",
+      "price": "int",
+      "category": "string",
+      "nullable_price": "int"
+    },
+    "nullable_fields": [
+      "nullable_price"
+    ],
+    "collection": "vdbfuzz_matrix_high_card",
+    "row_count": 1200,
+    "distribution": "high_card",
+    "flush_batches": false
+  }
+}

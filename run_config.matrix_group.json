@@ -1,0 +1,23 @@
+{
+  "vdb": "milvus",
+  "config": "milvus_config_matrix_high_card.json",
+  "phase": "random",
+  "count": 300,
+  "seed": 2027,
+  "profile": true,
+  "send": true,
+  "oracle_rate": 1.0,
+  "scalar_query_rate": 0.3,
+  "query_agg_rate": 1.0,
+  "expr_param_rate": 0.2,
+  "group_rate": 1.0,
+  "hybrid_rate": 0.0,
+  "search_agg_rate": 0.5,
+  "analyzer_rate": 0.0,
+  "fts_rate": 0.0,
+  "negative_rate": 0.0,
+  "selectivity_rate": 0.2,
+  "text_match_rate": 0.0,
+  "scheduling": false,
+  "output_dir": "output/matrix-group"
+}

@@ -1,0 +1,34 @@
+{
+  "vdb": "qdrant",
+  "connection": {
+    "uri": "http://127.0.0.1:6333",
+    "token": "",
+    "timeout": 30
+  },
+  "dataset": {
+    "collection": "vdbfuzz_qdrant_filters",
+    "primary_field": "id",
+    "named_vectors": true,
+    "vector_fields": [
+      {"name": "embedding", "dimension": 32, "metric": "COSINE"}
+    ],
+    "scalar_fields": {
+      "doc_id": "int",
+      "category": "string"
+    },
+    "json_fields": ["meta"],
+    "json_paths": {
+      "meta.color": "string",
+      "meta.n": "int"
+    },
+    "array_fields": {
+      "tags": "string",
+      "nums": "int"
+    },
+    "group_field": {"name": "doc_id", "groups": 10},
+    "row_count": 160,
+    "batch_size": 40,
+    "seed": 7,
+    "distribution": "uniform"
+  }
+}

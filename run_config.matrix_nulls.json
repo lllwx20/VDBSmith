@@ -1,0 +1,23 @@
+{
+  "vdb": "milvus",
+  "phase": "random",
+  "count": 300,
+  "seed": 2026,
+  "profile": true,
+  "send": true,
+  "oracle_rate": 1.0,
+  "scalar_query_rate": 0.2,
+  "query_agg_rate": 0.3,
+  "expr_param_rate": 0.2,
+  "group_rate": 0.1,
+  "hybrid_rate": 0.0,
+  "search_agg_rate": 0.2,
+  "analyzer_rate": 0.0,
+  "fts_rate": 0.0,
+  "negative_rate": 0.1,
+  "selectivity_rate": 0.2,
+  "text_match_rate": 0.0,
+  "scheduling": false,
+  "config": "milvus_config_matrix_nulls.json",
+  "output_dir": "output/matrix-nulls"
+}
