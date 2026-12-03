@@ -328,4 +328,19 @@ profile 完整、`size>=distinct`、`topHits>=最大组基数`；100 条里约 1
   （range bug 复现清单）、`output/*_probe*.txt`（证据）。
 - 旧 `run_config.full.json` 已合并删除；当前全族入口是 `run_config.search_chaos_combo_m4.json`。
 
+## 14. 2026-12-02：纯 fuzz 重构（oracle 全部移除）
 
+- 主循环改为 **60% fresh / 40% mutation**：`FuzzEngine.run()` 按 `mutate_rate` 从
+  `SentQueryQueue` 取一条已发查询，交给 `MutationRegistry` 变异；不再发送 companion 请求。
+- 旧 companion delta 提取为：`transforms.py`（纯变换）、`mutations.py`（16 条规则 + 守卫/权重）、
+  `queue.py`（FIFO 已发查询队列，`choose()` 是未来指标加权的唯一入口）。
+- `oracles.py` 已删除；`QuerySpec.equivalent_filter`、`--oracle-rate`、`--expr-equiv-rate`、
+  `oracle_rate`/`expr_equiv_rate` run-config 键、runlog 的 oracle 字段全部移除。
+- `--mutate-rate`（默认 0.4）和 `--queue-size`（默认 0 = 不淘汰）新增；`summary.json`
+  记录 `generation_counts`、`mutation_rule_counts`、`mutation_fallbacks`、`sent_queue`。
+- **负向探针不作为变异 parent**：`SentQueryQueue.choose()` 跳过 `negative is not None` 的条目，
+  `MutationRegistry.mutate()` 入口再次拒绝；探针仍入队但仍 fresh 发送。修复了 Qdrant
+  `rrf_k_zero` hybrid 被 `hybrid_collapse` 后仍要求 422 的假阳性。
+- 测试基线 **751 OK**；`verify_stream_stability.py` generation/mutation 仍 90/90（mutation 是旧
+  axis 路径兼容守卫，fuzz 循环不用它）；`verify_random_domains.py` 全过。
+- `run_config.expr_equiv_m4.json` 已删除；其余 run config 已迁移，旧键会以 unknown key 退出码 2。

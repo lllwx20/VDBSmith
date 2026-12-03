@@ -14,6 +14,9 @@
 > 证据约定：本文件里的“实测”均指对 `http://172.29.7.236:19530`（Milvus v3.0.3，REST v2）
 > 的只读探测，脚本在 `scripts/`，原始输出在 `output/`。源码结论来自 `.research/milvus-rest/`
 > （tag `v3.0.3` 的 `internal/distributed/proxy/httpserver/`）。
+>
+> **2026-12-02 重构注记**：运行时 oracle 已全部移除；§3 的实测事实和 §4/§5 的历史记录里仍会出现
+> “oracle / companion”字样，它们只作为当时的设计依据，不再由 fuzz 主循环执行。当前能力以 §0/§1/§2 为准。
 
 ---
 
@@ -21,15 +24,15 @@
 
 | 项 | 现状（2026-10-27） |
 | --- | --- |
-| 定位 | 面向向量数据库 **REST 查询面**的黑盒随机查询生成 + 自一致性 oracle 框架 |
+| 定位 | 面向向量数据库 **REST 查询面**的黑盒随机查询生成 + 已发队列变异 fuzz 框架（无运行时 oracle） |
 | 后端 | Milvus REST v2（3.0.3 实测）+ **Qdrant 1.20.2**；`Vocabulary` + `Adapter` + `BackendRuntime` 可插拔 |
 | 查询族 | Milvus **7 个**：vector / filtered_vector / query / hybrid / **search_agg** / **fts** / **analyzer**；Qdrant：vector / filtered_vector / query / hybrid / **facet** / lifecycle 子集 |
 | 可选轴 | grouping、query 聚合、exprParams 模板、range、offset、nq>1、limit 天花板、searchParams、analyzer 的 detail/hash、**负向探针**、**选择性带**、**文本谓词**、facet filter/exact/repeat |
 | 过滤器语法 | Milvus：comparison / in / not in / like / is null / and / or / not；外挂 `TEXT_MATCH` / `PHRASE_MATCH`；Qdrant：comparison / in / is null / and / or / not（无 LIKE） |
 | 可调度维度 | Milvus **19 个**；Qdrant 沿用同一组维度的可用子集 |
-| 不变量 | Milvus **46 条**（单响应 30 + 跨响应 16）；Qdrant 另有 facet/lifecycle/grouping 检查 |
-| 测试 | **892 OK**（`python scripts\run_tests.py`） |
-| 守卫 | `verify_stream_stability.py` 90/90+90/90；`verify_random_domains.py` 全过（含 analyzer/FTS 域） |
+| 变异规则 | **16 条** companion-derived 规则（filter rewrite / template literal / 窗口 / 跨端点 / analyzer / FTS / 通用） |
+| 测试 | **751 OK**（`python scripts\run_tests.py`，2026-12-02 重构后） |
+| 守卫 | `verify_stream_stability.py` generation 90/90；mutation 守卫仍覆盖旧 axis 路径；`verify_random_domains.py` 全过（含 analyzer/FTS 域） |
 | 目标集合 | Milvus：`vdbfuzz_1026` / `vdbfuzz_m1_full` 等；Qdrant：`vdbfuzz_qdrant`（1200 行，2 个 named vector，3 个 scalar） |
 | 大规模实跑 | Milvus 2000 条全族等；Qdrant 2000 条基础（0 失败）、300 条 facet（0 失败）、grouping opt-in（已知上游 panic）、lifecycle 30 条（0 失败） |
 | 下一步 | P2 收尾（probe runtime / docs / smoke gate）；Qdrant facet array/null/nested；Qdrant FTS/BM25；第三后端 |
@@ -105,8 +108,9 @@ cli.py ──► runconfig.py
           │        └─ randomgen.py（random phase 的取值域 + 18 维度）
           ├─ adapters.base.Vocabulary ◄── adapters.milvus.MilvusAdapter
           ├─ executor.HttpExecutor
-          ├─ oracles.py（45 条不变量 + companion 构造）
-          ├─ feedback.py（特征、种子语料、DimensionScheduler）
+          ├─ mutations.py / transforms.py（16 条 companion-derived 变异规则）
+          ├─ feedback.py（特征、新颖性、DimensionScheduler）
+          ├─ queue.py（已发查询 FIFO 队列）
           └─ runlog.py（summary / index / failures 归档）
 ```
 
@@ -118,9 +122,9 @@ cli.py ──► runconfig.py
 | `axes.py` | 确定性 phase 的取值域（limit / vector / filter / metric / text） |
 | `randomgen.py` | random phase 的独立取值域与家族抽签；18 个可调度维度 |
 | `generator.py` | 编排、mutation、`query_id`（内容派生） |
-| `engine.py` | 运行循环、companion 请求、调度器反馈、失败归因 |
-| `oracles.py` | 30 条自一致性检查 + 沉默条件 |
-| `feedback.py` | 特征签名、种子语料（新颖性加权）、维度衰减 |
+| `engine.py` | 60/40 运行循环、队列记录、调度器反馈、失败归因 |
+| `mutations.py` / `transforms.py` | companion-derived 变异规则与纯变换 |\n| `queue.py` | 已发查询 FIFO 队列；未来指标加权的唯一选择点 |
+| `feedback.py` | 特征签名、新颖性跟踪、维度衰减 |
 | `runlog.py` | 归档：`summary.json`、`index.md`、`failures.json` |
 | `state.py` | 目标集合画像：行数、标量字段、列值/计数、向量度量 |
 | `milvus_setup.py` | 建表/灌数/画像（`--prepare`、`--profile`） |
@@ -131,7 +135,7 @@ cli.py ──► runconfig.py
    新增可选字段必须同时改 `verify_stream_stability.py` 的冻结清单与 `tests/test_models.py`。
 2. **独立 RNG 流**：每个家族（group/hybrid/query_agg/expr_params/search_agg）有专属 `random.Random`，
    `rate=0` 时**一次值都不消耗**，所以开一族不会推动另一族或 legacy 流。
-3. **measured facts only**：没有实测证据的语义不写进 oracle；查不了就沉默。
+3. **measured facts only**：变异规则只保留已实测的 wire 合法性守卫；没有证据的语义不写进生成端。
 
 ---
 
@@ -139,7 +143,7 @@ cli.py ──► runconfig.py
 
 ### 2.1 七个查询族
 
-| kind | 端点 | wire 要点 | 生成开关（默认） | oracle 强度 | 证据 |
+| kind | 端点 | wire 要点 | 生成开关（默认） | 可用的 mutation 规则 | 证据 |
 | --- | --- | --- | --- | --- | --- |
 | `VECTOR` | `POST /entities/search` | `data` + `annsField` + `limit` + `searchParams.metric_type` | 始终可生成 | 中（ordering/row_count/prefix(仅精确索引)/offset_window） | `probe_milvus_invariants.py` |
 | `FILTERED_VECTOR` | 同上 | + `filter`（可 `exprParams` 模板） | 有标量字段即开 | 中强（filter 逐行求值 + 上述） | `probe_milvus_escapes.py` |
@@ -171,49 +175,56 @@ cli.py ──► runconfig.py
 - 转义：`MILVUS_STRING_ESCAPES` 只发服务端认识的短转义与 `\uXXXX`（`\/`、`\0`、尾部裸反斜杠都会被拒）
 - 模板：可绑定的叶子 = comparison / in / like（`is null` 无字面量，不可绑）
 
-### 2.4 Oracle（45 条）
+### 2.4 变异规则（16 条）
 
-**单响应（26 条，免费，每个响应都跑）**
+运行时不再做自一致性检查。旧 companion 请求的 delta 被提取为纯变换（`transforms.py`），再由
+`mutations.py` 包装成规则；规则只保留 wire 合法性守卫，去掉“两次响应可比较”这类 oracle 专用门槛。
 
-| 组 | 不变量 |
+**语义等价型**
+
+| 规则 | 变化 |
 | --- | --- |
-| 通用 | `ordering`、`row_count`、`filter_not_satisfied`、`range_bounds`、`batch_grouping` |
-| grouping | `group_count`、`group_size_bound`、`group_ordering`、`order_by_groups` |
-| hybrid | `hybrid_row_count`、`hybrid_ordering` |
-| query 聚合 | `query_group_unique`、`query_aggregate_value`、`query_ordering` |
-| faceted search | `search_agg_shape`、`search_agg_bucket_bound`、`search_agg_key_unique`、`search_agg_count_bound`、`search_agg_metric`、`search_agg_hits`、`search_agg_order` |
-| analyzer | `analyzer_shape`、`analyzer_offsets` |
-| FTS / BM25 | `fts_containment`、`fts_row_count`、`fts_set_equality` |
-| text predicate | `text_match_containment`、`text_match_set_equality`、`phrase_match_containment`、`phrase_match_set_equality` |
+| `filter_rewrite` | 用等价 AST 重写 filter（双重否定、交换律、De Morgan、IN 展开、flatten） |
+| `template_to_literal` | 去掉 `filter_template`，同一 filter 以字面量重发 |
+| `analyzer_toggle_detail` / `analyzer_toggle_hash` | 翻转 analyzer 输出标志，不改文本 |
 
-**跨响应（16 条，受 `--oracle-rate` 限制；companion 不计入 `--count`）**
+**窗口 / 形状 / 跨端点型**
 
-| 不变量 | 关系 |
+| 规则 | 变化 |
 | --- | --- |
-| `prefix` | `limit=k` ⊑ `limit=k+1`（仅精确索引；Milvus AUTOINDEX 声明为不稳定，默认沉默） |
-| `offset_window` | 分页 == 无分页排序的同一窗口 |
-| `fts_text_match_equivalence` | 同一 filter 下 BM25 id 集合 == `TEXT_MATCH` query 集合（无 offset、page 覆盖时精确） |
-| `search_query_subset` | filtered search 的每个 id 都被同一 filter 的 `/entities/query` 选中（跨端点） |
-| `group_consistency` | 组内行序与无分组结果一致 |
-| `group_offset_window` | 分组 offset 窗口 |
-| `hybrid_subset` | 返回 id ⊆ 各子请求结果并集 |
-| `hybrid_score_exact` | RRF `Σ1/(k+rank)` / weighted `Σw·s` 逐行复算 |
-| `query_offset_window` | query 分组分页窗口 |
-| `template_equivalence` | 模板版 == 字面量版 |
-| `search_agg_matches_query` | 桶与 `/entities/query` 同 grouping 重算逐桶相等 |
-| `analyzer_detail_equivalence` | `withDetail` 开关不改 token 序列 |
-| `analyzer_hash_equivalence` | `withHash` 开关不改 token 序列 |
-| `analyzer_repeatability` | 相同请求逐 token（含 detail/hash）相同 |
-| `fts_offset_window` | BM25 的 `offset=k, limit=m` == 无 offset 的同一窗口 |
+| `limit_decrement` | 普通行查询 `limit-1` |
+| `unpaginate` | 去掉 `offset`，`limit` 扩到原窗口 |
+| `group_unpaginate` | 分组 search 的窗口操作 |
+| `ungroup` | 去分组，`limit *= group_size` |
+| `query_group_unpaginate` | 分组 scalar query 的窗口操作（不要求 `order_by`） |
+| `search_to_query` | filtered search 的 scalar-query 孪生，`limit=0` |
+| `hybrid_collapse` | 取一个 dense hybrid 子请求变成普通 vector search |
+| `search_agg_to_query_agg` | faceted search 变成同 grouping 的 `/entities/query` 聚合 |
+| `fts_unpaginate` | BM25 去 offset |
+| `fts_to_text_match` | BM25 改写成同文本的 `TEXT_MATCH` scalar query |
 
-**沉默条件原则**：字段未投影、值不可比较、语料/画像不完整、近似索引不保证的关系、
-窗口被截断、否定子树、未实测的度量方向 —— 一律沉默而不是猜。历史上因违反这条撤回过 9 个检查器。
+**通用兜底**
+
+| 规则 | 变化 |
+| --- | --- |
+| `vector_perturb` | 改一个向量坐标 |
+| `filter_redraw` | 从画像 scalar 域重画 filter 叶子 |
+
+规则由独立 `seed:mutation` 流选择；子代经 `QueryGenerator.finalize()` 重算 `query_id` 并写
+`parent_id`。engine 在发送前用 adapter 序列化验证子代，失败则换规则/回退 fresh；`summary.json`
+记录 `generation_counts`、`mutation_rule_counts`、`mutation_fallbacks` 与 `sent_queue`。
+
+**负向探针不参与变异**：它的预期拒绝绑定在精确的非法形状上（例如 hybrid 请求的 `rrf.k=0`），
+一旦被 collapsed/去掉 rerank/改 limit，旧的 `negative` 与 `expected_status` 就不再成立。
+负向探针仍会入队（它确实发送过），但 `SentQueryQueue.choose()` 会跳过它，
+`MutationRegistry.mutate()` 也会拒绝它作为第二道保护。
 
 ### 2.5 生成与调度
 
 - **四个 phase**：`valid` / `boundary` / `invalid`（确定性取值域）+ `random`（自画，不碰 axes）
-- **mutation**：`random` phase 下“再生成一条并记 `parent_id`”；确定性 phase 下单轴变异
-  （vector / filter / limit）；聚合/分组/hybrid/SEARCH_AGG/ANALYZER/FTS 父代走“重新生成”
+- **mutation**：主循环按 `--mutate-rate`（默认 0.4）从 `SentQueryQueue` 取一条已发查询，
+  用 `mutations.py` 的 companion-derived 规则变异；规则不适用/序列化失败则回退 fresh。
+  `generator.mutate()` 的旧单轴路径保留给确定性 phase 的兼容测试，fuzz 主循环不再使用
 - **19 个维度**：`filter_tree`、`filter_like`、`filter_in`、`filter_null`、`offset`、`nq`、
   `limit_ceiling`、`params`、`query`、`group_by`、`hybrid`、`query_agg`、`expr_params`、`search_agg`、
   `analyzer`、`fts`、`negative`、`selectivity`、`text_match`
@@ -230,7 +241,7 @@ cli.py ──► runconfig.py
 | 目标集合 | `vdbfuzz_1026`（当前主用）与 `vdbfuzz_m1_full`，同构：1200 行；`vdbfuzz_p2_fts` 为 TEXT_MATCH 专用（§3.11）；**`vdbfuzz_m4`** 为 M4 fresh 专用（1200 行，仅 embedding + 双 `enable_match` 文本场，无 `image_dense`） |
 | schema | `id` Int64 PK；`embedding` FloatVector 128 COSINE AUTOINDEX；`image_dense` FloatVector 32 IP；`text` VarChar(512)+**standard** analyzer → `text_sparse` SparseFloatVector(BM25 函数场)；`doc_id` Int64（30 组，最大 264）；`price` Int64；`category` VarChar(128)（13 组，最大 324） |
 | 建表/灌数 | `scripts/prepare_m1_collections.py` + `milvus_config_*.json`（`--prepare`）；`scripts/prepare_fts_collection.py --reset` + `milvus_config_fts.json` |
-| 画像 | `--profile`：行数用 `count(*)` 校准（统计值可能因删除/覆盖而偏高）、每列取值与频次（供精确组大小与 filter 取值）；文本字段再用 `run_analyzer` 建 token→ids 索引（§3.11），FTS 的 df/集合 oracle 依赖它 |
+| 画像 | `--profile`：行数用 `count(*)` 校准（统计值可能因删除/覆盖而偏高）、每列取值与频次（供精确组大小与 filter 取值）；文本字段再用 `run_analyzer` 建 token→ids 索引（§3.11），FTS 生成端的 df/limit 依赖它 |
 | 其它集合 | `vdbfuzz_m1_grouping`（偏斜分组）、`vdbfuzz_m1_hybrid`（多向量+BM25）、`vdbfuzz_demo`、`vdbfuzz_p2_fts`（双 analyzer + enable_match） |
 
 ### 2.7 运行与归档
@@ -238,25 +249,25 @@ cli.py ──► runconfig.py
 - **运行配置**：`--run-config FILE`（JSON），优先级 **显式 flag > 配置文件 > 内置默认**
   - 可配置键：`vdb`、`config`、`collection`、`vector_field`、`dimension`、`metric`、`scalar_fields`、
     `output_fields`、`search_params`、`phase`、`count`、`seed`、`target`、`send`、`profile`、
-    `coverage_file`、`output_dir`、`errors_only`、`scheduling`、`row_count`、`oracle_rate`、
-    `scalar_query_rate`、`query_agg_rate`、`expr_param_rate`、`search_agg_rate`、`analyzer_rate`、
-    `fts_rate`、`negative_rate`、`selectivity_rate`、`text_match_rate`、`group_rate`、`hybrid_rate`、`reversed_range_rate`
+    `coverage_file`、`output_dir`、`errors_only`、`scheduling`、`row_count`、`mutate_rate`、
+    `queue_size`、`scalar_query_rate`、`query_agg_rate`、`expr_param_rate`、`search_agg_rate`、
+    `analyzer_rate`、`fts_rate`、`negative_rate`、`selectivity_rate`、`text_match_rate`、`group_rate`、
+    `hybrid_rate`、`reversed_range_rate`
+  - 旧键 `oracle_rate` / `expr_equiv_rate` 已删除；保留它们的旧配置会以“unknown run-config key”退出码 2
   - 已知键打错/比例越界/phase 非法 → 退出码 2
-- **现成配置**：`run_config.example.json`（旧，group/hybrid/search_agg = 0）、
-  **`run_config.full.json`（全族，2000 条，推荐）**、`run_config.fts.json`（纯 FTS，300 条，
-  `profile:true`、`scheduling:false`）、`run_config.negative.json`（负向探针，300 条，
-  `negative_rate:1`）、`run_config.selectivity.json`（选择性带，300 条，`selectivity_rate:1`）、
-  `run_config.mixed.json`（全模式混跑，1000 条，全部 rate > 0、`oracle_rate:1`）、
-  `run_config.textmatch.json`（TEXT_MATCH/PHRASE_MATCH，300 条，`text_match_rate:1`，`vdbfuzz_m4`）、
-  `run_config.all_m4.json`（全特性混跑，1500 条，7 family + negative/selectivity/text_match）
+- **现成配置**：`run_config.example.json`（混合 Milvus 负载）、
+  `run_config.search_chaos_combo_m4.json`（全族 + chaos）、`run_config.analyzer_m4.json`、
+  `run_config.search_agg_m4.json`、`run_config.query_agg_m4.json`、`run_config.fts_m4.json`、
+  `run_config.textmatch.json`、`run_config.qdrant_full.json` 等；均已迁移到 `mutate_rate`/`queue_size`
 - **归档**：`output/<dir>/<timestamp>-<phase>/`，含 `summary.json`、`failures.json`（仅失败）；
   父目录有自动汇总 `index.md`
-- **summary 关键字段**：`count`、`sent`、`failed`、`archived`、`kind_counts`、`vdb_code_counts`、
+- **summary 关键字段**：`summary_schema`、`count`、`sent`、`failed`、`archived`、`kind_counts`、
+  `vdb_code_counts`、`generation_counts`、`mutation_rule_counts`、`mutation_fallbacks`、`sent_queue`、
   `expected_rejections`、`bug_class_counts`、`unexpected_acceptances`、`known_issue_counts`、
-  `known_issues`、`report_known_issues`、`selectivity_counts`、`text_match_rate`、`oracle_checks`、`oracle_violations`、
-  `latency_ms`、`retained_by_novelty`、各 rate、`scheduling`、
+  `known_issues`、`report_known_issues`、`selectivity_counts`、`text_match_rate`、
+  `latency_ms`、`retained_by_novelty`、各 rate、`mutate_rate`、`queue_size`、`scheduling`、
   `row_count(_reported/_source)`、`profiled_columns`、`text_fields_profiled`、`text_tokens`
-- **失败分类**：`failed` = 传输错误 / 序列化错误 / 非 0 `vdb_code` / oracle 违规 /
+- **失败分类**：`failed` = 传输错误 / 序列化错误 / 非 0 `vdb_code` /
   `unexpected_acceptance` / `server_error` / `unparseable_response`；
   `expected_rejections` 是“请求本身退化 / 已裁决的服务端行为 / 负向探针的预期拒绝”的归因，
   目前包括无谓词的 `limit=0` 标量查询、空结果集 `avg`，以及 `negative:<case>`；
@@ -268,11 +279,11 @@ cli.py ──► runconfig.py
 
 | 项 | 内容 |
 | --- | --- |
-| 测试 | **637 个**（models / adapters / generator / oracles / engine / executor / expressions / feedback / runlog / scheduling / properties / cli_and_setup / runconfig / profiling） |
-| 流守卫 | `scripts/verify_stream_stability.py`：与冻结实现对比 5 状态 × 6 seed × 3 phase，generation/mutation 各 90/90 |
+| 测试 | **751 OK**（models / adapters / generator / mutations / transforms / queue / engine / executor / expressions / feedback / runlog / scheduling / properties / cli_and_setup / runconfig / profiling） |
+| 流守卫 | `scripts/verify_stream_stability.py`：与冻结实现对比 5 状态 × 6 seed × 3 phase；generation 90/90，mutation 90/90（旧 axis 路径，兼容性守卫） |
 | 域守卫 | `scripts/verify_random_domains.py`：limit/range/分组/hybrid/query 聚合/faceted 全部域检查 + 分布打印 |
-| 探针 | 21 个 `probe_milvus_*.py` + 2 个 `repro_*.py`，只读（`probe_milvus_analyzer_schema.py` 是唯一的写探针，建临时集合后自清理） |
-| 假不变量记录 | 已撤回 **9 次**（M1/grouping/hybrid 阶段 7 次 + faceted search 2 次），每次都在 oracle 里写进沉默条件 |
+| 探针 | 21 个 `probe_milvus_*.py` + 2 个 `repro_*.py`，只读（`probe_milvus_analyzer_schema.py` 是唯一的写探针，建临时集合后自清理）；只作为实测证据，不参与 fuzz 主循环 |
+| 历史假不变量 | 旧 oracle 时代撤回过 **9 次**假不变量；规则/守卫文档中保留这些教训 |
 
 ---
 
@@ -1338,3 +1349,4 @@ python scripts\probe_milvus_text_profile.py    > output\m2_text_profile_probe.tx
 | 2026-11-05 | **表达式等价加强**：新增 not(eq)/not(in)/not(is null) 与 And/Or 展平；空结果不再跳过 companion；live 100 条 `filter_equivalence` coverage=76、check=76、0 violation；676 tests |
 | 2026-11-05 | **P1 literal chaos**：`--literal-chaos-rate` + adversarial corpus（引号/转义/Unicode/控制字符/长串/int 边界）；`literal_chaos` coverage；500 条 0 failed；`literal_rejection_probe` 9/9；676 tests |
 | 2026-11-05 | **P2 搜索侧 chaos**：`--search-chaos-rate`（zero/constant/unit/extreme/sparse vector、2–6 nq、参数组合 + range pair）；`search_chaos` coverage；500 条 0 failed；676 tests |
+| 2026-12-02 | **纯 fuzz 重构**：移除全部运行时 oracle/companion；主循环改为 60% fresh / 40% 从 `SentQueryQueue` 变异；新增 `transforms.py`/`mutations.py`/`queue.py`、`--mutate-rate`/`--queue-size`、`generation_counts`/`mutation_rule_counts`/`sent_queue`；删除 `oracles.py`、`--oracle-rate`/`--expr-equiv-rate` 与 20 个旧 run-config 键；751 tests |

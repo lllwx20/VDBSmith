@@ -5,7 +5,6 @@
   "seed": 2026,
   "profile": true,
   "send": true,
-  "oracle_rate": 1.0,
   "scalar_query_rate": 0.2,
   "query_agg_rate": 0.3,
   "expr_param_rate": 0.2,
@@ -19,5 +18,7 @@
   "text_match_rate": 0.0,
   "scheduling": false,
   "config": "milvus_config_matrix_nulls.json",
-  "output_dir": "output/matrix-nulls"
+  "output_dir": "output/matrix-nulls",
+  "mutate_rate": 0.4,
+  "queue_size": 0
 }

@@ -6,8 +6,7 @@ import unittest
 
 from vdbsmith.adapters.qdrant import QDRANT_VOCABULARY, QdrantAdapter
 from vdbsmith.generator import QueryGenerator
-from vdbsmith.models import FacetRequest, Phase, QueryKind, QuerySpec
-from vdbsmith.oracles import Observation, check_facet_response
+from vdbsmith.models import Phase
 from vdbsmith.qdrant_setup import QdrantProfiler, QdrantSetupConfig
 from vdbsmith.state import ColumnProfile, StateProfile
 
@@ -102,31 +101,6 @@ class ObjectArrayFacetTests(unittest.TestCase):
             if query.facet and query.facet.field.startswith("items[]"):
                 self.assertIsNone(query.filter)
                 QdrantAdapter().serialize(query)
-
-    def test_object_array_facet_counts_are_exact(self):
-        query = QuerySpec(
-            query_id="q-obj-facet",
-            kind=QueryKind.FACET,
-            phase=Phase.RANDOM,
-            collection="demo",
-            vector_field="",
-            vector=[],
-            limit=10,
-            metric="",
-            facet=FacetRequest("items[].kind"),
-        )
-        obs = Observation(
-            query=query,
-            vocabulary=QDRANT_VOCABULARY,
-            collection_rows=4,
-            columns=state().columns,
-            payload={"result": {"hits": [
-                {"value": "a", "count": 6},
-                {"value": "b", "count": 2},
-            ]}},
-        )
-        self.assertEqual(check_facet_response(obs), [])
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,7 +15,8 @@ Example (``run_config.example.json``)::
       "seed": 2026,
       "profile": true,
       "send": true,
-      "oracle_rate": 0.5,
+      "mutate_rate": 0.4,
+      "queue_size": 0,
       "scalar_query_rate": 0.3,
       "query_agg_rate": 0.5,
       "expr_param_rate": 0.5,
@@ -65,6 +66,10 @@ class RunConfig:
     #: Suppress the full outcome JSON on stdout; the archive and summary are unchanged.
     quiet: bool | None = None
     scheduling: bool | None = None
+    #: Share of iterations that mutate a query from the sent-query queue (0.4 = 60/40).
+    mutate_rate: float | None = None
+    #: Maximum number of sent queries the FIFO queue keeps; 0 keeps every one.
+    queue_size: int | None = None
     #: Run native backend feature probes alongside the fuzz workload.
     feature_probes: bool | None = None
     #: Number of stateful write/read operations to run as a separate stage in the same invocation.
@@ -77,7 +82,6 @@ class RunConfig:
     stateful_conflict_every: int | None = None
     state_config: str | None = None
     row_count: int | None = None
-    oracle_rate: float | None = None
 
     # -- family rates ------------------------------------------------------------------
     scalar_query_rate: float | None = None
@@ -92,7 +96,6 @@ class RunConfig:
     negative_rate: float | None = None
     selectivity_rate: float | None = None
     text_match_rate: float | None = None
-    expr_equiv_rate: float | None = None
     literal_chaos_rate: float | None = None
     search_chaos_rate: float | None = None
     json_array_rate: float | None = None
@@ -121,11 +124,11 @@ class RunConfig:
         _require_strings(values, ("vdb", "config", "collection", "vector_field", "metric",
                                   "target", "coverage_file", "output_dir"))
         _require_bools(values, ("send", "profile", "errors_only", "scheduling"))
-        _require_ints(values, ("dimension", "count", "seed", "row_count"))
+        _require_ints(values, ("dimension", "count", "seed", "row_count", "queue_size"))
         _require_rates(values, (
-            "oracle_rate", "scalar_query_rate", "query_agg_rate", "expr_param_rate",
+            "mutate_rate", "scalar_query_rate", "query_agg_rate", "expr_param_rate",
             "search_agg_rate", "analyzer_rate", "fts_rate", "facet_rate", "facet_filter_rate", "facet_exact_rate", "negative_rate",
-            "selectivity_rate", "text_match_rate", "expr_equiv_rate", "literal_chaos_rate",
+            "selectivity_rate", "text_match_rate", "literal_chaos_rate",
             "search_chaos_rate", "json_array_rate", "lifecycle_rate", "group_rate", "hybrid_rate",
             "reversed_range_rate",
         ))
@@ -151,6 +154,8 @@ class RunConfig:
             raise ValueError("count must be non-negative")
         if values.get("row_count") is not None and values["row_count"] < 0:
             raise ValueError("row_count must be non-negative")
+        if values.get("queue_size") is not None and values["queue_size"] < 0:
+            raise ValueError("queue_size must be non-negative")
         scalar_fields = values.get("scalar_fields")
         if scalar_fields is not None:
             if not isinstance(scalar_fields, dict) or not all(

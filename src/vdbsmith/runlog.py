@@ -91,16 +91,6 @@ def has_backend_error(outcome: dict[str, Any]) -> bool:
     return status is not None and status >= 400
 
 
-def has_oracle_violation(outcome: dict[str, Any]) -> bool:
-    """Whether a self-consistency check caught something the backend got wrong.
-
-    The request succeeded and the backend reported no error, so nothing else in this module would
-    have noticed: an invariant violation is the only evidence that a confident answer is wrong.
-    """
-    oracle = outcome.get("oracle")
-    return bool(oracle) and bool(oracle.get("violations"))
-
-
 def has_expected_rejection(outcome: dict[str, Any]) -> bool:
     """Whether the engine flagged a rejection that follows from the request or a ruled behaviour.
 
@@ -127,16 +117,13 @@ def is_failure(outcome: dict[str, Any]) -> bool:
     """Whether an outcome is worth archiving when only failures are kept.
 
     A request that reached the backend and succeeded is not a failure, and neither is a query the
-    backend accepted but that found no matching rows -- unless an oracle check says the underlying
-    answer was wrong. A rejection already attributed to a degenerate request is not a failure
-    either, but nothing else is excused: a transport failure, an adapter that could not build the
-    request, an oracle violation, an unexpected acceptance and a server error all still count.
+    backend accepted but that found no matching rows. A rejection already attributed to a degenerate
+    request is not a failure either, but nothing else is excused: a transport failure, an adapter
+    that could not build the request, an unexpected acceptance and a server error all still count.
+    The fuzzer no longer makes self-consistency verdicts, so a successful response is never failed
+    by comparison with another response.
     """
-    if (
-        has_adapter_error(outcome)
-        or has_transport_error(outcome)
-        or has_oracle_violation(outcome)
-    ):
+    if has_adapter_error(outcome) or has_transport_error(outcome):
         return True
     if has_known_issue(outcome):
         # A known upstream issue is reported separately; it is not a new finding on this build.
@@ -187,17 +174,15 @@ def summarize(outcomes: list[dict[str, Any]], context: dict[str, Any]) -> dict[s
     kinds: Counter[str] = Counter()
     lifecycle_ops: Counter[str] = Counter()
     adapter_errors: Counter[str] = Counter()
-    violation_kinds: Counter[str] = Counter()
     expected_rejections: Counter[str] = Counter()
     bug_classes: Counter[str] = Counter()
     known_issues: Counter[str] = Counter()
     selectivities: Counter[str] = Counter()
     coverage: Counter[str] = Counter()
-    check_counts: Counter[str] = Counter()
+    generation_modes: Counter[str] = Counter()
+    mutation_rules: Counter[str] = Counter()
     chaos_kinds: Counter[str] = Counter()
     literal_chaos_kinds: Counter[str] = Counter()
-    violations = 0
-    checks = 0
     errors = 0
     failed = 0
     retained = 0
@@ -243,8 +228,6 @@ def summarize(outcomes: list[dict[str, Any]], context: dict[str, Any]) -> dict[s
             coverage["range"] += 1
         if query.get("text_predicate"):
             coverage["text_predicate"] += 1
-        if query.get("equivalent_filter"):
-            coverage["filter_equivalence"] += 1
         if query.get("literal_chaos"):
             coverage["literal_chaos"] += 1
             literal_chaos_kinds[str(query.get("kind"))] += 1
@@ -272,14 +255,13 @@ def summarize(outcomes: list[dict[str, Any]], context: dict[str, Any]) -> dict[s
             coverage["nq_gt1"] += 1
         if query.get("analyzer_texts"):
             coverage["analyzer"] += 1
-        oracle = outcome.get("oracle") or {}
-        if oracle.get("checked"):
-            checks += 1
-        for name in oracle.get("checked") or []:
-            check_counts[str(name)] += 1
-        for violation in oracle.get("violations") or []:
-            violations += 1
-            violation_kinds[str(violation.get("kind"))] += 1
+        generation = outcome.get("generation") or {}
+        mode = generation.get("mode")
+        if mode:
+            generation_modes[str(mode)] += 1
+        rule = generation.get("rule")
+        if rule:
+            mutation_rules[str(rule)] += 1
         failure = outcome.get("adapter_error")
         if failure:
             # The adapter refused to build a request, so nothing was sent. Counting this
@@ -302,6 +284,7 @@ def summarize(outcomes: list[dict[str, Any]], context: dict[str, Any]) -> dict[s
             messages.setdefault(str(code), str(result["vdb_message"]))
 
     return {
+        "summary_schema": 2,
         "started_utc": context.get("started_utc"),
         "collection": context.get("collection"),
         "vdb": context.get("vdb"),
@@ -332,16 +315,16 @@ def summarize(outcomes: list[dict[str, Any]], context: dict[str, Any]) -> dict[s
         "negative_rate": context.get("negative_rate"),
         "selectivity_rate": context.get("selectivity_rate"),
         "text_match_rate": context.get("text_match_rate"),
-        "expr_equiv_rate": context.get("expr_equiv_rate"),
         "literal_chaos_rate": context.get("literal_chaos_rate"),
         "search_chaos_rate": context.get("search_chaos_rate"),
         "json_array_rate": context.get("json_array_rate"),
         "scheduling": context.get("scheduling"),
+        "mutate_rate": context.get("mutate_rate"),
+        "queue_size": context.get("queue_size"),
         "feature_probes": context.get("feature_probes") or {},
         "stateful": context.get("stateful") or {},
-        # Similarly for the inputs that decide how meaningful the workload is: the collection size
-        # the boundaries were drawn around, whether the target was profiled, and how many queries
-        # were paired with a companion for the cross-response checks.
+        # The inputs that decide how meaningful the workload is: the collection size the
+        # boundaries were drawn around and whether the target was profiled.
         "row_count": context.get("row_count"),
         # What the target's statistics claimed, when that disagreed with the rows a query can
         # actually reach; ``row_count_source`` says which number the run used.
@@ -350,7 +333,6 @@ def summarize(outcomes: list[dict[str, Any]], context: dict[str, Any]) -> dict[s
         "profiled_columns": context.get("profiled_columns"),
         "text_fields_profiled": context.get("text_fields_profiled"),
         "text_tokens": context.get("text_tokens"),
-        "oracle_rate": context.get("oracle_rate"),
         "target": context.get("target"),
         "sent": sum(1 for outcome in outcomes if outcome.get("result") is not None),
         "failed": failed,
@@ -365,11 +347,12 @@ def summarize(outcomes: list[dict[str, Any]], context: dict[str, Any]) -> dict[s
         "report_known_issues": bool(context.get("report_known_issues")),
         "selectivity_counts": dict(sorted(selectivities.items())),
         "retained_by_novelty": retained,
-        "oracle_checks": checks,
-        "oracle_violations": violations,
-        "response_checks": int(context.get("response_checks") or 0),
-        "check_skips": dict(sorted((context.get("check_skips") or {}).items())),
-        "violation_counts": dict(sorted(violation_kinds.items())),
+        "generation_counts": dict(sorted(generation_modes.items())),
+        "mutation_rule_counts": dict(sorted(mutation_rules.items())),
+        "mutation_decisions": int(context.get("mutation_decisions") or 0),
+        "mutation_successes": int(context.get("mutation_successes") or 0),
+        "mutation_fallbacks": int(context.get("mutation_fallbacks") or 0),
+        "sent_queue": context.get("sent_queue") or {},
         "transport_errors": errors,
         "serialization_errors": sum(adapter_errors.values()),
         "adapter_error_counts": dict(sorted(adapter_errors.items())),
@@ -378,14 +361,11 @@ def summarize(outcomes: list[dict[str, Any]], context: dict[str, Any]) -> dict[s
         "kind_counts": dict(sorted(kinds.items())),
         "lifecycle_op_counts": dict(sorted(lifecycle_ops.items())),
         "setup": context.get("setup") or {},
-        "delete_verification": context.get("delete_verification") or {},
-        "write_verification": context.get("write_verification") or {},
         "request_counts": context.get("request_counts") or {},
         "teardown": context.get("teardown") or {},
         "coverage_counts": dict(sorted(coverage.items())),
         "search_chaos_kind_counts": dict(sorted(chaos_kinds.items())),
         "literal_chaos_kind_counts": dict(sorted(literal_chaos_kinds.items())),
-        "check_counts": dict(sorted(check_counts.items())),
         "latency_ms": {
             "min": round(min(latencies), 3) if latencies else None,
             "max": round(max(latencies), 3) if latencies else None,

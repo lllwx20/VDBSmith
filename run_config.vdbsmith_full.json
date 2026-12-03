@@ -6,7 +6,6 @@
   "seed": 5001,
   "profile": true,
   "send": true,
-  "oracle_rate": 1.0,
   "scalar_query_rate": 0.15,
   "query_agg_rate": 0.3,
   "expr_param_rate": 0.2,
@@ -18,9 +17,10 @@
   "negative_rate": 0.1,
   "selectivity_rate": 0.2,
   "text_match_rate": 0.3,
-  "expr_equiv_rate": 0.2,
   "literal_chaos_rate": 0.3,
   "search_chaos_rate": 0.5,
   "scheduling": false,
-  "output_dir": "output/vdbsmith-full"
+  "output_dir": "output/vdbsmith-full",
+  "mutate_rate": 0.4,
+  "queue_size": 0
 }

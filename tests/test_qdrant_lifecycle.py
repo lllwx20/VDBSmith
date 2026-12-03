@@ -8,7 +8,6 @@ import unittest
 from vdbsmith.adapters.qdrant import QDRANT_VOCABULARY, QdrantAdapter
 from vdbsmith.executor import ExecutionResult
 from vdbsmith.models import OpKind, Phase, QueryKind, QuerySpec
-from vdbsmith.oracles import Observation, check_lifecycle_response
 from vdbsmith.randomgen import LifecycleDrawer
 from vdbsmith.state import StateProfile
 
@@ -101,9 +100,8 @@ class QdrantLifecycleTests(unittest.TestCase):
         self.assertEqual(request.path, "/collections/probe/points/delete?wait=true")
         self.assertEqual(request.body, {"points": [3, 8]})
 
-    def test_has_response_uses_the_declared_exists_key(self) -> None:
+    def test_has_response_payload_is_exposed(self) -> None:
         adapter = QdrantAdapter()
-        query = lifecycle(OpKind.HAS_COLLECTION.value)
         good = ExecutionResult(
             status=200,
             elapsed_ms=1.0,
@@ -111,25 +109,8 @@ class QdrantLifecycleTests(unittest.TestCase):
             body='{"result":{"exists":true},"status":"ok"}',
             vdb_code=0,
         )
-        observation = Observation(
-            query=query,
-            vocabulary=QDRANT_VOCABULARY,
-            payload=adapter.lifecycle_payload(good),
-        )
-        self.assertEqual(check_lifecycle_response(observation), [])
-        bad = ExecutionResult(
-            status=200,
-            elapsed_ms=1.0,
-            response_bytes=1,
-            body='{"result":{"exists":"yes"},"status":"ok"}',
-            vdb_code=0,
-        )
-        observation = Observation(
-            query=query,
-            vocabulary=QDRANT_VOCABULARY,
-            payload=adapter.lifecycle_payload(bad),
-        )
-        self.assertTrue(check_lifecycle_response(observation))
+        payload = adapter.lifecycle_payload(good)
+        self.assertEqual(payload["result"]["exists"], True)
 
     def test_drawer_serializes_every_drawn_step(self) -> None:
         spec = QDRANT_VOCABULARY.lifecycle

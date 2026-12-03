@@ -18,7 +18,8 @@ class RunConfigParsingTests(unittest.TestCase):
     def test_every_setting_is_optional(self):
         config = RunConfig.from_dict({})
         self.assertIsNone(config.phase)
-        self.assertIsNone(config.oracle_rate)
+        self.assertIsNone(config.mutate_rate)
+        self.assertIsNone(config.queue_size)
         self.assertIsNone(config.send)
 
     def test_a_full_object_round_trips(self):
@@ -38,7 +39,8 @@ class RunConfigParsingTests(unittest.TestCase):
                 "stateful_conflict_every": 5,
                 "state_config": "qdrant_config.state.json",
                 "quiet": True,
-                "oracle_rate": 0.5,
+                "mutate_rate": 0.4,
+                "queue_size": 512,
                 "scalar_query_rate": 0.3,
                 "query_agg_rate": 0.5,
                 "expr_param_rate": 0.5,
@@ -64,6 +66,8 @@ class RunConfigParsingTests(unittest.TestCase):
         self.assertEqual(config.stateful_conflict_every, 5)
         self.assertEqual(config.state_config, "qdrant_config.state.json")
         self.assertTrue(config.quiet)
+        self.assertEqual(config.mutate_rate, 0.4)
+        self.assertEqual(config.queue_size, 512)
         self.assertEqual(config.expr_param_rate, 0.5)
         self.assertEqual(config.search_agg_rate, 0.25)
         self.assertEqual(config.analyzer_rate, 0.4)
@@ -78,8 +82,8 @@ class RunConfigParsingTests(unittest.TestCase):
             RunConfig.from_dict({"oracleRate": 0.5})
 
     def test_out_of_range_rates_are_refused(self):
-        with self.assertRaisesRegex(ValueError, "oracle_rate must be within"):
-            RunConfig.from_dict({"oracle_rate": 2})
+        with self.assertRaisesRegex(ValueError, "mutate_rate must be within"):
+            RunConfig.from_dict({"mutate_rate": 2})
         with self.assertRaisesRegex(ValueError, "query_agg_rate must be within"):
             RunConfig.from_dict({"query_agg_rate": -0.1})
         with self.assertRaisesRegex(ValueError, "search_agg_rate must be within"):
@@ -106,6 +110,8 @@ class RunConfigParsingTests(unittest.TestCase):
             RunConfig.from_dict({"dimension": 0})
         with self.assertRaisesRegex(ValueError, "scalar_fields must be an object"):
             RunConfig.from_dict({"scalar_fields": ["year"]})
+        with self.assertRaisesRegex(ValueError, "queue_size must be non-negative"):
+            RunConfig.from_dict({"queue_size": -1})
 
     def test_a_file_may_carry_a_utf8_bom(self):
         OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)

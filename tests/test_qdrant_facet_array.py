@@ -6,15 +6,9 @@ import unittest
 
 from vdbsmith.adapters.qdrant import QDRANT_VOCABULARY, QdrantAdapter
 from vdbsmith.generator import QueryGenerator
-from vdbsmith.models import FacetRequest, Phase, QueryKind, QuerySpec
-from vdbsmith.oracles import (
-    Observation,
-    check_facet_response,
-    check_facet_total_count,
-)
+from vdbsmith.models import Phase
 from vdbsmith.qdrant_setup import QdrantSetupConfig
 from vdbsmith.state import ColumnProfile, StateProfile, summarize_columns
-
 
 def state(**overrides) -> StateProfile:
     values = {
@@ -46,68 +40,6 @@ class ArrayProfileTests(unittest.TestCase):
         self.assertEqual(profile.counts, {"a": 1, "b": 2})
         self.assertEqual(profile.nulls, 1)
         self.assertEqual(profile.sampled, 4)
-
-    def test_array_facet_counts_are_checked_against_element_counts(self):
-        profile = ColumnProfile(
-            field="tags",
-            values=("a", "b"),
-            distinct=2,
-            sampled=3,
-            counts={"a": 1, "b": 2},
-            nulls=1,
-            array=True,
-        )
-        query = QuerySpec(
-            query_id="q-array-facet",
-            kind=QueryKind.FACET,
-            phase=Phase.RANDOM,
-            collection="demo",
-            vector_field="",
-            vector=[],
-            limit=10,
-            metric="",
-            facet=FacetRequest("tags"),
-        )
-        obs = Observation(
-            query=query,
-            vocabulary=QDRANT_VOCABULARY,
-            collection_rows=3,
-            columns={"tags": profile},
-            payload={"result": {"hits": [{"value": "b", "count": 2}, {"value": "a", "count": 1}]}},
-        )
-        self.assertEqual(check_facet_response(obs), [])
-        self.assertEqual(check_facet_total_count(obs, 3), [])
-
-    def test_null_scalar_profile_is_complete_for_facet(self):
-        profile = ColumnProfile(
-            field="note",
-            values=("x",),
-            distinct=1,
-            sampled=4,
-            counts={"x": 2},
-            nulls=2,
-        )
-        query = QuerySpec(
-            query_id="q-null-facet",
-            kind=QueryKind.FACET,
-            phase=Phase.RANDOM,
-            collection="demo",
-            vector_field="",
-            vector=[],
-            limit=10,
-            metric="",
-            facet=FacetRequest("note"),
-        )
-        obs = Observation(
-            query=query,
-            vocabulary=QDRANT_VOCABULARY,
-            collection_rows=4,
-            columns={"note": profile},
-            payload={"result": {"hits": [{"value": "x", "count": 2}]}},
-        )
-        self.assertEqual(check_facet_response(obs), [])
-        self.assertEqual(check_facet_total_count(obs, 4), [])
-
 
 class ArrayFacetGeneratorTests(unittest.TestCase):
     def test_generator_draws_array_facet_fields_without_scalar_filters(self):

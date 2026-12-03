@@ -9,6 +9,7 @@
   "group_rate": 0.6,
   "hybrid_rate": 0.0,
   "scalar_query_rate": 0.1,
-  "oracle_rate": 0.5,
-  "output_dir": "output/qdrant-group"
+  "output_dir": "output/qdrant-group",
+  "mutate_rate": 0.4,
+  "queue_size": 0
 }

@@ -7,11 +7,6 @@ import unittest
 from vdbsmith.adapters.qdrant import QDRANT_VOCABULARY, QdrantAdapter
 from vdbsmith.generator import QueryGenerator
 from vdbsmith.models import FacetRequest, Filter, Phase, QueryKind, QuerySpec
-from vdbsmith.oracles import (
-    Observation,
-    check_facet_bucket_counts,
-    check_facet_response,
-)
 from vdbsmith.state import ColumnProfile, StateProfile
 
 
@@ -58,55 +53,6 @@ class NestedFacetGeneratorTests(unittest.TestCase):
 
     def test_qdrant_declares_json_array_filters(self):
         self.assertTrue(QDRANT_VOCABULARY.supports_json_array_filter)
-
-
-class NestedFacetOracleTests(unittest.TestCase):
-    def _observation(self, field: str, hits: list[dict]) -> Observation:
-        profile = state().columns[field]
-        query = QuerySpec(
-            query_id="q-nested",
-            kind=QueryKind.FACET,
-            phase=Phase.RANDOM,
-            collection="demo",
-            vector_field="",
-            vector=[],
-            limit=10,
-            metric="",
-            facet=FacetRequest(field),
-        )
-        return Observation(
-            query=query,
-            vocabulary=QDRANT_VOCABULARY,
-            collection_rows=10,
-            columns={field: profile},
-            payload={"result": {"hits": hits}},
-        )
-
-    def test_nested_path_counts_are_exact(self):
-        obs = self._observation("meta.color", [
-            {"value": "red", "count": 6},
-            {"value": "blue", "count": 4},
-        ])
-        self.assertEqual(check_facet_response(obs), [])
-
-    def test_uuid_bucket_counts_are_exact(self):
-        obs = self._observation("owner_uuid", [
-            {"value": "u1", "count": 6},
-            {"value": "u2", "count": 4},
-        ])
-        self.assertEqual(check_facet_response(obs), [])
-
-    def test_per_bucket_points_count_is_checked(self):
-        obs = self._observation("meta.color", [
-            {"value": "red", "count": 6},
-            {"value": "blue", "count": 4},
-        ])
-        self.assertEqual(
-            check_facet_bucket_counts(obs, {"red": 6, "blue": 4}), []
-        )
-        self.assertTrue(
-            check_facet_bucket_counts(obs, {"red": 6, "blue": 5})
-        )
 
 
 class BucketCountRequestTests(unittest.TestCase):

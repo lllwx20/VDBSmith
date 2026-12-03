@@ -387,8 +387,6 @@ class QuerySpec:
     limit: int
     metric: str
     filter: FilterExpression | None = None
-    #: A semantics-preserving rewrite of ``filter`` for the expression-equivalence companion.
-    equivalent_filter: FilterExpression | None = None
     #: Whether this query used the opt-in adversarial literal corpus.
     literal_chaos: bool = False
     #: Whether this query used the opt-in vector/nq/search-parameter chaos corpus.
@@ -482,7 +480,6 @@ class QuerySpec:
         ("group_by_fields", ()),
         ("aggregations", ()),
         ("filter_template", None),
-        ("equivalent_filter", None),
         ("literal_chaos", False),
         ("search_chaos", False),
         ("json_array_filter", False),
@@ -521,8 +518,6 @@ class QuerySpec:
         result["phase"] = self.phase.value
         # New optional companion-only axes stay out of the archive when unset, so adding them
         # does not renumber/digest every existing query.
-        if result.get("equivalent_filter") is None:
-            result.pop("equivalent_filter", None)
         if not result.get("literal_chaos"):
             result.pop("literal_chaos", None)
         if not result.get("search_chaos"):

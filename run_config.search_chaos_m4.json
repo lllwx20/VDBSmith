@@ -6,7 +6,6 @@
   "seed": 2032,
   "profile": true,
   "send": true,
-  "oracle_rate": 1.0,
   "scalar_query_rate": 0.2,
   "query_agg_rate": 0.2,
   "expr_param_rate": 0.0,
@@ -18,9 +17,10 @@
   "negative_rate": 0.1,
   "selectivity_rate": 0.2,
   "text_match_rate": 0.0,
-  "expr_equiv_rate": 0.0,
   "literal_chaos_rate": 0.0,
   "search_chaos_rate": 1.0,
   "scheduling": false,
-  "output_dir": "output/search-chaos-m4"
+  "output_dir": "output/search-chaos-m4",
+  "mutate_rate": 0.4,
+  "queue_size": 0
 }

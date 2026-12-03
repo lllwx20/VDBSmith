@@ -2,7 +2,8 @@
   "vdb": "qdrant",
   "config": "qdrant_config.full.json",
   "phase": "random",
-  "count": 2000,
+  "count": 10000,
+
   "seed": 799,
   "send": true,
   "profile": true,
@@ -15,7 +16,6 @@
   "stateful_workers": 2,
   "stateful_conflict_every": 5,
   "state_config": "qdrant_config.state.json",
-  "oracle_rate": 0.3,
   "scalar_query_rate": 0.2,
   "hybrid_rate": 0.25,
   "facet_rate": 0.25,
@@ -23,7 +23,6 @@
   "facet_exact_rate": 0.8,
   "negative_rate": 0.1,
   "selectivity_rate": 0.15,
-  "expr_equiv_rate": 0.1,
   "search_chaos_rate": 0.1,
   "json_array_rate": 0.15,
   "fts_rate": 0.15,
@@ -35,5 +34,7 @@
   "analyzer_rate": 0.0,
   "text_match_rate": 0.0,
   "reversed_range_rate": 0.0,
-  "output_dir": "output/qdrant-full"
+  "output_dir": "output/qdrant-full",
+  "mutate_rate": 0.4,
+  "queue_size": 0
 }

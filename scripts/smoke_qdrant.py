@@ -8,7 +8,7 @@ It runs the four paths that P2 added, using small counts so the gate stays cheap
 4. scene run (dense schema, no known grouping-bug path).
 
 Each step writes its normal archive under ``output/qdrant-smoke``. The gate fails if any step reports
-a non-zero failed count, a serialization/transport error, or an oracle violation.
+a non-zero failed count or a serialization/transport error.
 """
 
 from __future__ import annotations
@@ -56,7 +56,6 @@ def _ok(summary: dict[str, Any]) -> bool:
         summary.get("failed", 0) == 0
         and summary.get("serialization_errors", 0) == 0
         and summary.get("transport_errors", 0) == 0
-        and summary.get("oracle_violations", 0) == 0
     )
 
 
@@ -144,13 +143,15 @@ def main() -> int:
                 "failed": summary.get("failed"),
                 "serialization_errors": summary.get("serialization_errors"),
                 "transport_errors": summary.get("transport_errors"),
-                "oracle_violations": summary.get("oracle_violations"),
+                "generation_counts": summary.get("generation_counts"),
                 "http_status_counts": summary.get("http_status_counts"),
             }
         )
         print(
             f"{'OK  ' if ok else 'FAIL'} {name}: count={summary.get('count')} "
-            f"failed={summary.get('failed')} violations={summary.get('oracle_violations')}"
+            f"failed={summary.get('failed')} "
+            f"fresh={(summary.get('generation_counts') or {}).get('fresh', 0)} "
+            f"mutated={(summary.get('generation_counts') or {}).get('mutation', 0)}"
         )
         failed = failed or not ok
 

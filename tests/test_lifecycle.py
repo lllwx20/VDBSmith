@@ -149,6 +149,13 @@ class LifecycleDrawerTest(unittest.TestCase):
         self.assertLessEqual(len(drawer.objects), 2)
         self.assertGreaterEqual(drawer.created, 1)
 
+    def test_every_lifecycle_query_has_a_content_id(self) -> None:
+        # The sent-query queue keys on query_id; a lifecycle draw used to leave it empty.
+        from vdbsmith.models import Phase
+
+        queries = list(self.generator.generate(12, Phase.RANDOM))
+        self.assertTrue(all(query.query_id.startswith("q-") for query in queries))
+
     def test_rate_zero_keeps_the_run_query_only(self) -> None:
         from vdbsmith.generator import QueryGenerator
         from vdbsmith.models import Phase
@@ -157,40 +164,6 @@ class LifecycleDrawerTest(unittest.TestCase):
         kinds = {query.kind for query in generator.generate(30, Phase.RANDOM)}
         self.assertNotIn(QueryKind.LIFECYCLE, kinds)
 
-
-class LifecycleOracleTest(unittest.TestCase):
-    def _observation(self, operation: str, payload: dict, args: tuple[tuple[str, object], ...] = ()):
-        from vdbsmith.oracles import Observation
-
-        return Observation(query=lifecycle_query(operation, args), payload=payload, rows=[])
-
-    def test_insert_count_must_match_the_rows_sent(self) -> None:
-        from vdbsmith.oracles import CHECK_LIFECYCLE_INSERT_COUNT, check_lifecycle_response
-
-        obs = self._observation(
-            OpKind.INSERT.value, {"data": {"insertCount": 1}}, (("data", [{"id": 1}, {"id": 2}]),)
-        )
-        kinds = [violation.kind for violation in check_lifecycle_response(obs)]
-        self.assertEqual(kinds, [CHECK_LIFECYCLE_INSERT_COUNT])
-
-    def test_has_must_answer_a_boolean(self) -> None:
-        from vdbsmith.oracles import CHECK_LIFECYCLE_HAS, check_lifecycle_response
-
-        self.assertEqual(check_lifecycle_response(self._observation(OpKind.HAS_COLLECTION.value, {"data": {"has": True}})), [])
-        kinds = [v.kind for v in check_lifecycle_response(self._observation(OpKind.HAS_COLLECTION.value, {"data": {"has": "yes"}}))]
-        self.assertEqual(kinds, [CHECK_LIFECYCLE_HAS])
-
-    def test_compaction_must_return_a_job_id(self) -> None:
-        from vdbsmith.oracles import CHECK_LIFECYCLE_COMPACTION_ID, check_lifecycle_response
-
-        kinds = [v.kind for v in check_lifecycle_response(self._observation(OpKind.COMPACT.value, {"data": {}}))]
-        self.assertEqual(kinds, [CHECK_LIFECYCLE_COMPACTION_ID])
-
-    def test_row_checks_do_not_run_on_a_management_answer(self) -> None:
-        from vdbsmith.oracles import check_response
-
-        obs = self._observation(OpKind.CREATE_COLLECTION.value, {"data": {}})
-        self.assertEqual(check_response(obs), [])
 
 class LifecycleConfirmationTest(unittest.TestCase):
     def _drawer(self):
@@ -550,37 +523,6 @@ class LifecycleCapabilityContractTest(unittest.TestCase):
         self.assertNotIn(OpKind.FLUSH.value, seen)
         self.assertNotIn(OpKind.LOAD.value, seen)
         self.assertNotIn(OpKind.COMPACT.value, seen)
-
-
-class LifecycleResponseContractTest(unittest.TestCase):
-    def test_a_backend_can_declare_a_result_exists_shape(self) -> None:
-        from vdbsmith.adapters.base import LifecycleSpec, Vocabulary
-        from vdbsmith.oracles import Observation, check_lifecycle_response
-
-        spec = LifecycleSpec(
-            endpoints={OpKind.HAS_COLLECTION.value: "/fake/has"},
-            ops=frozenset({OpKind.HAS_COLLECTION.value}),
-            response_key="result",
-            has_key="exists",
-            insert_count_key=None,
-            compaction_id_key=None,
-            load_state_key=None,
-            describe_name_key=None,
-        )
-        vocabulary = Vocabulary(name="fake", lifecycle=spec)
-        query = lifecycle_query(OpKind.HAS_COLLECTION.value)
-        good = Observation(
-            query=query,
-            vocabulary=vocabulary,
-            payload={"result": {"exists": True}},
-        )
-        self.assertEqual(check_lifecycle_response(good), [])
-        bad = Observation(
-            query=query,
-            vocabulary=vocabulary,
-            payload={"result": {"exists": "yes"}},
-        )
-        self.assertTrue(check_lifecycle_response(bad))
 
 
 class DeleteSettleTest(unittest.TestCase):

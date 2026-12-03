@@ -25,22 +25,6 @@ def generate(state=None, seed: int = 7, count: int = 12, phase: Phase = Phase.VA
     return list(generator.generate(count, phase))
 
 
-class ExpressionEquivalenceGenerationTests(unittest.TestCase):
-    def test_rate_attaches_a_rewrite_without_changing_the_base_filter(self):
-        generator = QueryGenerator(
-            make_state(),
-            seed=7,
-            scalar_query_rate=1.0,
-            expr_equiv_rate=1.0,
-        )
-        queries = list(generator.generate(30, Phase.RANDOM))
-        rewritten = [query for query in queries if query.equivalent_filter is not None]
-        self.assertTrue(rewritten)
-        for query in rewritten:
-            self.assertIsNotNone(query.filter)
-            self.assertNotEqual(repr(query.filter), repr(query.equivalent_filter))
-
-
 class DeterminismTests(unittest.TestCase):
     def test_same_seed_same_sequence(self):
         first = [query.to_dict() for query in generate(count=15)]

@@ -27,12 +27,14 @@ GENERIC_MODULES = (
     "feedback.py",
     "generator.py",
     "models.py",
-    "oracles.py",
+    "mutations.py",
+    "queue.py",
     "randomgen.py",
     "runconfig.py",
     "runlog.py",
     "schema_matrix.py",
     "state.py",
+    "transforms.py",
 )
 GENERIC_PACKAGE_MODULES = (
     "adapters/base.py",

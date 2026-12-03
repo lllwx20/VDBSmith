@@ -1,32 +1,32 @@
-"""Generation/execution loop with corpus retention on novelty.
+"""Generation/execution loop with a sent-query mutation queue.
 
 Failures are data, not exceptions. A fuzzer that aborts on the first bad query loses every
 outcome it already produced, so an adapter that refuses to serialize a query -- an unsupported
-combination, a malformed field -- is recorded as a failed outcome and the loop continues. The
-generated query is retained either way, because the target *did* receive nothing and the
-serialization rejection is itself a signal worth keeping.
+combination, a malformed field -- is recorded as a failed outcome and the loop continues.
 
-Three layers decide what happens to an outcome:
+Each iteration makes one request. With probability ``mutate_rate`` the query is a mutation of a
+query the fuzzer has already sent; otherwise it is freshly generated. Mutated queries are selected
+from :class:`~vdbsmith.queue.SentQueryQueue`, normalised by the generator, and validated by the
+adapter before dispatch. There is no companion traffic and no self-consistency oracle in this
+loop: the archive records what was sent and what came back, while novelty drives the scheduler.
 
-* **Retention.** Only outcomes that succeeded enter the mutation corpus (see
-  :meth:`~vdbsmith.feedback.SeedCorpus.consider`), so the run does not spend its budget
-  re-deriving shapes the backend already turned down.
-* **Scheduling.** :class:`~vdbsmith.feedback.DimensionScheduler` decays optional axes that stop
-  producing new signals, which the generator honours while drawing.
-* **Checking.** :mod:`vdbsmith.oracles` compares each response against the query that produced
-  it, and -- for a bounded share of queries -- against a companion request that differs in exactly
-  one axis. A violated invariant turns an otherwise successful outcome into a failure that gets
-  archived, which is the only way a wrong-but-confident answer becomes visible.
+Two layers remain from the oracle era because they are not verdicts:
+
+* **Retention.** :class:`~vdbsmith.feedback.SeedCorpus` still tracks whether an outcome discovered
+  a new feature or edge, which is the signal the dimension scheduler uses.
+* **Attribution.** A refusal that follows from the request shape is tagged by
+  :func:`expected_rejection`, and a response that demonstrates an already-tracked issue is tagged
+  by :func:`known_issue`. Neither is a correctness check.
 """
 
 from __future__ import annotations
 
 import json
 import random
-import time
 import re
+import time
 from collections import Counter
-from dataclasses import replace
+from dataclasses import dataclass
 from typing import Any
 
 from .adapters.base import Adapter, AdapterError
@@ -40,47 +40,9 @@ from .feedback import (
     used_dimensions,
 )
 from .generator import QueryGenerator
-from .models import OpKind, Phase, QueryKind, QuerySpec, RawFilter
-from .oracles import (
-    CHECK_FACET_REPEAT,
-    CHECK_FACET_TOTAL,
-    CHECK_FACET_BUCKET,
-    CHECK_FILTER_EQUIVALENCE,
-    CHECK_FTS_TEXT_MATCH,
-    CHECK_FTS_WINDOW,
-    CHECK_SEARCH_QUERY,
-    CHECK_FILTER_RECALL,
-    Observation,
-    Violation,
-    aggregation_companion_for,
-    aggregation_replay_applies,
-    analyzer_companions_for,
-    check_aggregation_matches_query,
-    check_analyzer_equivalence,
-    check_group_window,
-    check_grouping,
-    check_hybrid,
-    check_offset_window,
-    check_prefix,
-    check_query_window,
-    check_response,
-    check_search_query_subset,
-    check_filter_recall,
-    check_fts_text_match,
-    check_filter_equivalence,
-    check_facet_repeatability,
-    check_facet_total_count,
-    check_facet_bucket_counts,
-    check_template_equivalence,
-    companion_for,
-    fts_companion_for,
-    fts_text_companion_for,
-    filter_equivalence_companion_for,
-    grouped_companion_for,
-    hybrid_companions_for,
-    query_filter_companion_for,
-    query_group_companion_for,
-)
+from .models import OpKind, Phase, QueryKind, QuerySpec
+from .mutations import MAX_MUTATION_ATTEMPTS, MutationContext, MutationRegistry
+from .queue import SentQueryQueue
 from .runlog import is_failure
 
 #: Reason tag for a refusal that follows from the request the generator built, not from the
@@ -112,6 +74,23 @@ KNOWN_ISSUE_INDEX_ALREADY_1100 = "index_already_exists_1100"
 #: down rather than to retry immediately or to count the refusal as a finding.
 LIFECYCLE_BACKOFF_START = 0.5
 LIFECYCLE_BACKOFF_CAP = 4.0
+
+
+@dataclass(frozen=True)
+class Origin:
+    """Where one iteration's query came from."""
+
+    mode: str
+    rule: str | None = None
+    parent_id: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {"mode": self.mode}
+        if self.rule is not None:
+            payload["rule"] = self.rule
+        if self.parent_id is not None:
+            payload["parent_id"] = self.parent_id
+        return payload
 
 
 def next_lifecycle_pause(current: float, code: Any) -> float:
@@ -188,8 +167,8 @@ def expected_rejection(query: QuerySpec, result) -> str | None:
     * the same family grouping with ``avg`` over no rows answers ``1100 division by zero`` while
       ``count`` is 0 and the other aggregates are null (measured, and ruled a server behaviour).
 
-    Only a rejection is attributed this way; a transport failure, an adapter error or an oracle
-    violation still counts, and a request with a real predicate keeps its rejections on the record.
+    Only a rejection is attributed this way; a transport failure or an adapter error still counts,
+    and a request with a real predicate keeps its rejections on the record.
     """
     if result is None:
         return None
@@ -247,13 +226,14 @@ def expected_rejection(query: QuerySpec, result) -> str | None:
     return EXPECTED_REJECTION_UNBOUNDED_SCAN
 
 
-def classify_bug(query: QuerySpec, result, adapter_error: dict | None, oracle: dict | None, expected: str | None) -> str | None:
+def classify_bug(query: QuerySpec, result, adapter_error: dict | None, expected: str | None) -> str | None:
     """The bug class of one outcome, or ``None`` for an ordinary success/expected refusal.
 
     ``expected`` is the reason from :func:`expected_rejection`; a negative probe that produced a
     code outside its measured set falls through to ``unexpected_error``, and a negative probe that
     produced ``code 0`` becomes ``unexpected_acceptance``. A valid query that the backend refuses
-    is ``unexpected_rejection``; a 5xx or an unparseable body is its own class.
+    is ``unexpected_rejection``; a 5xx or an unparseable body is its own class. These are request /
+    response attributions, not self-consistency verdicts.
     """
     if adapter_error is not None:
         return "serialization"
@@ -265,9 +245,6 @@ def classify_bug(query: QuerySpec, result, adapter_error: dict | None, oracle: d
         return "transport"
     if expected is not None:
         return "expected_negative" if query.negative is not None else "expected_rejection"
-    violations = bool(oracle and oracle.get("violations"))
-    if violations:
-        return "wrong_result"
     code = getattr(result, "vdb_code", None)
     status = getattr(result, "status", None)
     if isinstance(status, int) and status >= 500:
@@ -291,21 +268,25 @@ class FuzzEngine:
         generator: QueryGenerator,
         adapter: Adapter,
         executor: HttpExecutor | None = None,
-        oracle_rate: float = 0.1,
+        mutate_rate: float = 0.4,
+        queue_size: int = 0,
         lifecycle_settle: float = 0.0,
         scheduling_seed: int = 0,
         scheduling_enabled: bool = True,
         report_known_issues: bool = False,
     ):
-        if not 0.0 <= oracle_rate <= 1.0:
-            raise ValueError(f"oracle_rate must be within [0, 1], got {oracle_rate}")
+        if not 0.0 <= mutate_rate <= 1.0:
+            raise ValueError(f"mutate_rate must be within [0, 1], got {mutate_rate}")
+        if queue_size < 0:
+            raise ValueError(f"queue_size must be non-negative, got {queue_size}")
         if lifecycle_settle < 0:
             raise ValueError(f"lifecycle_settle must be non-negative, got {lifecycle_settle}")
         self.generator = generator
         self.adapter = adapter
         # One object describes the backend's query surface; the generator, the scheduler and the
-        # oracle all read it from here instead of each knowing a backend by name. The generator
-        # takes every capability from it, so only the schema-dependent narrowing happens here.
+        # mutation rules all read it from here instead of each knowing a backend by name. The
+        # generator takes every capability from it, so only the schema-dependent narrowing happens
+        # here.
         self.vocabulary = adapter.vocabulary
         self.generator.vocabulary = self.vocabulary
         self.generator.supported_kinds = tuple(
@@ -365,17 +346,21 @@ class FuzzEngine:
         #: configured share for the whole run. Useful for a single-family run, where the decay
         #: would otherwise shrink that family after it stops producing new feature signatures.
         self.scheduling_enabled = scheduling_enabled
-        #: Share of eligible queries that also get a companion request for the cross-response
-        #: checks. Zero disables the companion traffic (the per-response checks still run).
-        self.oracle_rate = oracle_rate
+        #: Share of iterations that mutate a query from the sent-query queue. The rest generate a
+        #: fresh query. The queue itself records every dispatched query with FIFO order.
+        self.mutate_rate = mutate_rate
+        self.queue_size = queue_size
+        self.queue = SentQueryQueue(queue_size)
+        self.mutation_registry = MutationRegistry(finalize=self.generator.finalize)
+        #: Mutation decisions get their own RNG stream: taking them from the generator's stream
+        #: would change every fresh query, and the generated stream is a compatibility contract.
+        self.mutation_random = random.Random(f"{scheduling_seed}:mutation")
         #: Seconds to wait after a deletion so the level-zero trigger can run in-window.
         self.lifecycle_settle = float(lifecycle_settle)
-        self.delete_checks = 0
-        self.stats_checks = 0
-        self.stats_mismatch = 0
-        self.partition_checks = 0
-        self.partition_leaks = 0
-        self.delete_leaks = 0
+        self.mutation_decisions = 0
+        self.mutation_successes = 0
+        self.mutation_fallbacks = 0
+        self.mutation_rule_counts: Counter[str] = Counter()
         # Scheduling draws from its own RNG: taking them from the generator's stream would change
         # every generated query, and the generated stream is a compatibility contract.
         self.scheduling_random = random.Random(scheduling_seed)
@@ -383,12 +368,6 @@ class FuzzEngine:
         # Appended as the loop produces outcomes, so a run that stops early -- Ctrl-C, or an
         # executor raising outside its own error handling -- can still be archived.
         self.outcomes: list[dict] = []
-        #: How many successful, non-empty responses actually reached ``check_response``. The
-        #: archive only keeps reports that have a companion or a violation, so this is the number
-        #: that tells a clean run apart from a run whose checks never ran.
-        self.response_checks = 0
-        #: Why a response did not reach the oracle path (negative probe, backend error, empty page).
-        self.check_skips: Counter[str] = Counter()
         self._lifecycle_pause: float = 0.0
         self._compaction_state_unsupported: bool = False
 
@@ -397,32 +376,17 @@ class FuzzEngine:
         external_edges = external_edges or {}
         generated = iter(self.generator.generate(count, phase))
         for _ in range(count):
-            if self.corpus.seeds and self.generator.random.random() < 0.5:
-                parent = self.corpus.choose_weighted(self.scheduling_random)
-                query = self.generator.mutate(parent.query, phase) if parent else next(generated)
-            else:
-                query = next(generated)
+            query, request, adapter_error, origin = self._next_query(generated, phase)
             self._generated += 1
             external = external_edges.get(query.query_id, CoverageSignal())
             features = query_features(query)
             signal = CoverageSignal(edges=external.edges, features=external.features | features.features)
-            adapter_error: dict | None = None
             result = None
-            oracle: dict | None = None
-            try:
-                request = self.adapter.serialize(query)
-            except (AdapterError, ValueError, TypeError) as failure:
-                # One query the adapter cannot express must not end the run: record it with the
-                # other failures and keep going through the requested budget.
-                adapter_error = {
-                    "type": type(failure).__name__,
-                    "message": str(failure),
-                    "adapter": type(self.adapter).__name__,
-                    "query_kind": query.kind.value,
-                }
-                request = None
-                signal = CoverageSignal(edges=signal.edges, features=signal.features | {"adapter_error"})
-            else:
+            if adapter_error is not None:
+                signal = CoverageSignal(
+                    edges=signal.edges, features=signal.features | {"adapter_error"}
+                )
+            elif request is not None:
                 result = self.executor.execute(request) if self.executor else None
                 if result is not None:
                     extra = {f"http:{result.status}", f"error:{bool(result.error)}"}
@@ -437,7 +401,6 @@ class FuzzEngine:
                     if getattr(result, "vdb_message", None):
                         extra.add("vdb_message:present")
                     signal = CoverageSignal(edges=signal.edges, features=signal.features | extra)
-                    oracle = self._check(query, result)
                     if query.kind is QueryKind.LIFECYCLE:
                         # Feed the state machine: a refused management call has to roll its object
                         # back, and an index build is waited for so a later load is not drawn
@@ -464,15 +427,20 @@ class FuzzEngine:
                             time.sleep(self._lifecycle_pause)
             if query.kind is QueryKind.LIFECYCLE and result is None:
                 self.generator.confirm_lifecycle(False)
+            if request is not None:
+                # "Sent" means the adapter built a request and the loop dispatched it (or would
+                # have, in a dry run). The queue records all of them; adapter failures never made
+                # it onto the wire and stay out.
+                self.queue.record(query, result)
             expected = expected_rejection(query, result) if result is not None else None
             known = None if self.report_known_issues else known_issue(query, result)
-            bug_class = classify_bug(query, result, adapter_error, oracle, expected)
-            failed = self._failed(result, adapter_error, oracle, expected, bug_class, known)
-            # An outcome that failed does not feed the corpus, and neither does an expected
-            # rejection or a known-issue demo: they are reported, but they are still shapes the
-            # backend turned down, so mutating them would concentrate the run there. A successful
-            # outcome seeds the corpus, and either way the scheduler learns whether the axes this
-            # query used paid off.
+            bug_class = classify_bug(query, result, adapter_error, expected)
+            failed = self._failed(result, adapter_error, expected, bug_class, known)
+            # A failed outcome does not enter the novelty corpus, and neither does an expected
+            # rejection or a known-issue demo: the scheduler should not be encouraged to draw more
+            # of a shape the backend turned down. The sent-query queue still records it, because
+            # "sent" is a different question from "novel"; a future weighting policy can choose to
+            # skip rejected entries when it replaces the FIFO choice.
             retained = self.corpus.consider(
                 query,
                 signal,
@@ -493,10 +461,9 @@ class FuzzEngine:
                 "request": request.to_dict() if request is not None else None,
                 "result": result.__dict__ if result else None,
                 "adapter_error": adapter_error,
+                "generation": origin.to_dict(),
                 "new_coverage_or_feature": retained,
             }
-            if oracle is not None:
-                outcome["oracle"] = oracle
             if expected is not None:
                 outcome["expected_rejection"] = expected
             if bug_class is not None:
@@ -506,11 +473,58 @@ class FuzzEngine:
             outcomes.append(outcome)
         return outcomes
 
+    def _serialize(self, query: QuerySpec):
+        """Build the request, or return ``(None, adapter_error)`` when the adapter refuses."""
+        try:
+            return self.adapter.serialize(query), None
+        except (AdapterError, ValueError, TypeError) as failure:
+            return None, {
+                "type": type(failure).__name__,
+                "message": str(failure),
+                "adapter": type(self.adapter).__name__,
+                "query_kind": query.kind.value,
+            }
+
+    def _next_query(self, generated, phase: Phase) -> tuple[QuerySpec, Any, dict | None, "Origin"]:
+        """Draw the next query: a queue mutation with probability ``mutate_rate``, else fresh.
+
+        A mutation is accepted only after its request serializes. If every candidate parent fails
+        (or no mutation rule applies), the iteration falls back to fresh generation and the
+        fallback is counted, so the budget is always exhausted with ``count`` outcomes.
+        """
+        if len(self.queue) and self.mutation_random.random() < self.mutate_rate:
+            self.mutation_decisions += 1
+            context = MutationContext(self.vocabulary, self.generator.state, phase)
+            for _ in range(MAX_MUTATION_ATTEMPTS):
+                entry = self.queue.choose(
+                    lambda candidate: candidate.query.negative is None
+                )
+                if entry is None:
+                    break
+                mutation = self.mutation_registry.mutate(entry.query, context, self.mutation_random)
+                if mutation is None:
+                    continue
+                request, _ = self._serialize(mutation.query)
+                if request is None:
+                    continue
+                self.mutation_successes += 1
+                self.mutation_rule_counts[mutation.rule] += 1
+                return (
+                    mutation.query,
+                    request,
+                    None,
+                    Origin("mutation", mutation.rule, entry.query.query_id),
+                )
+            self.mutation_fallbacks += 1
+
+        query = next(generated)
+        request, adapter_error = self._serialize(query)
+        return query, request, adapter_error, Origin("fresh")
+
     @staticmethod
     def _failed(
         result,
         adapter_error: dict | None,
-        oracle: dict | None,
         expected_rejection: str | None = None,
         bug_class: str | None = None,
         known_issue: str | None = None,
@@ -524,7 +538,6 @@ class FuzzEngine:
             {
                 "result": result.__dict__ if result is not None else None,
                 "adapter_error": adapter_error,
-                "oracle": oracle,
                 "expected_rejection": expected_rejection,
                 "bug_class": bug_class,
                 "known_issue": known_issue,
@@ -605,127 +618,13 @@ class FuzzEngine:
                 failed[query.collection] = detail
         return {"attempted": len(queries), "dropped": dropped, "failed": failed}
 
-    def _drawer_flags(self, collection: str) -> dict[str, Any]:
-        drawer = getattr(self.generator, "lifecycle_drawer", None)
-        if drawer is None:
-            return {}
-        return dict(drawer.objects.get(collection) or {})
-
-    def _count(self, collection: str, partition: str | None = None) -> int | None:
-        """The collection's row count, optionally scoped to one partition."""
-        probe = QuerySpec(
-            query_id="lifecycle-count",
-            kind=QueryKind.QUERY,
-            phase=Phase.RANDOM,
-            collection=collection,
-            vector_field="",
-            vector=[],
-            limit=1,
-            metric="",
-            filter=RawFilter("id >= 0"),
-            output_fields=("count(*)",),
-            partition_names=(partition,) if partition else (),
-        )
-        try:
-            answer = self.executor.execute(self.adapter.serialize(probe))
-        except (AdapterError, ValueError, TypeError):
-            return None
-        body = str(getattr(answer, "body", "") or "").replace(" ", "")
-        marker = '"count(*)":'
-        if marker not in body:
-            return None
-        digits = ""
-        for character in body.split(marker, 1)[1]:
-            if character.isdigit():
-                digits += character
-            else:
-                break
-        return int(digits) if digits else None
-
-    def _stats(self, collection: str) -> int | None:
-        """The row count the backend reports for a collection."""
-        probe = QuerySpec(
-            query_id="lifecycle-stats",
-            kind=QueryKind.LIFECYCLE,
-            phase=Phase.RANDOM,
-            collection=collection,
-            vector_field="",
-            vector=[],
-            limit=0,
-            metric="",
-            op=OpKind.COLLECTION_STATISTICS.value,
-        )
-        try:
-            answer = self.executor.execute(self.adapter.serialize(probe))
-        except (AdapterError, ValueError, TypeError):
-            return None
-        body = str(getattr(answer, "body", "") or "").replace(" ", "")
-        marker = '"rowCount":'
-        if marker not in body:
-            return None
-        digits = ""
-        for character in body.split(marker, 1)[1]:
-            if character.isdigit():
-                digits += character
-            else:
-                break
-        return int(digits) if digits else None
-
-    def _check_row_count(self, query) -> None:
-        """Compare the backend's count with the rows the stream believes it wrote.
-
-        The count endpoint is a second, independent source of truth: a write that reported success
-        but never became visible, or a delete that removed more than it said, shows up here even
-        when every response body was well formed. The count is eventually consistent, so a
-        mismatch is retried before it is recorded.
-        """
-        flags = self._drawer_flags(query.collection)
-        if flags.get("stats_stale"):
-            # A truncate resets the stored count asynchronously; the first flush after one
-            # says nothing yet, so it is skipped rather than recorded as a mismatch.
-            drawer = getattr(self.generator, "lifecycle_drawer", None)
-            if drawer is not None and query.collection in drawer.objects:
-                drawer.objects[query.collection]["stats_stale"] = False
-            return
-        expected = len(flags.get("ids") or [])
-        self.stats_checks += 1
-        for attempt in range(5):
-            # The statistics endpoint is not a live counter on this build (measured: a second
-            # flush does not move rowCount), so the check reads the rows with a count query.
-            actual = self._count(query.collection)
-            if actual is None or actual == expected:
-                return
-            if attempt < 4:
-                time.sleep(0.5)
-        self.stats_mismatch += 1
-
-    def _check_partition_scope(self, query) -> None:
-        """A partition-scoped count of a partition nobody wrote to must be zero.
-
-        Rows go to the default partition, so loading a named partition and asking it for rows is a
-        direct check that the scope is honoured: a non-zero answer means the request read the whole
-        collection and silently ignored ``partitionNames``.
-        """
-        flags = self._drawer_flags(query.collection)
-        name = flags.get("partition_loaded")
-        if not name:
-            return
-        self.partition_checks += 1
-        for attempt in range(4):
-            actual = self._count(query.collection, partition=str(name))
-            if actual in (None, 0):
-                return
-            if attempt < 3:
-                time.sleep(0.5)
-        self.partition_leaks += 1
-
-    def _settle_delete(self, query) -> None:
-        """Seal a deletion, verify it, and let the level-zero trigger see it.
+    def _flush_after_delete(self, query) -> None:
+        """Seal a deletion so a later operation observes its effect.
 
         A delete writes a delta log; until the segment is sealed the removal is not visible to a
-        sealed-segment search, and the level-zero compactor reacts only once that delta exists as an
-        L0 segment. Flushing here is what turns "issued a delete" into work the backend can compact,
-        and the wait that follows gives the periodic trigger a chance to run inside this run.
+        sealed-segment search, and the level-zero compactor reacts only once that delta exists as
+        an L0 segment. Flushing here keeps the stream from measuring that race; it makes no
+        assertion about what the delete did.
         """
         flush = QuerySpec(
             query_id="lifecycle-delete-flush",
@@ -742,46 +641,8 @@ class FuzzEngine:
             self.executor.execute(self.adapter.serialize(flush))
         except (AdapterError, ValueError, TypeError):
             return
-        drawer = getattr(self.generator, "lifecycle_drawer", None)
-        removed = list(getattr(drawer, "last_delete_ids", []) or [])
-        if removed:
-            self.delete_checks += 1
-            self.delete_leaks += self._rows_for_ids(query.collection, removed)
         if self.lifecycle_settle > 0:
             time.sleep(self.lifecycle_settle)
-
-    def _rows_for_ids(self, collection: str, ids: list[int]) -> int:
-        """How many of these ids a fresh query still returns; a deleted id must not come back."""
-        probe = QuerySpec(
-            query_id="lifecycle-delete-verify",
-            kind=QueryKind.QUERY,
-            phase=Phase.RANDOM,
-            collection=collection,
-            vector_field="",
-            vector=[],
-            limit=len(ids),
-            metric="",
-            filter=RawFilter(f"id in [{', '.join(str(value) for value in ids)}]"),
-            output_fields=tuple(self.generator.state.scalar_fields)[:1],
-        )
-        # A delete is applied asynchronously: a query issued immediately afterwards can still see
-        # the rows through the previous view. Retry briefly, and only a removal that stays visible
-        # counts as a leak.
-        for attempt in range(6):
-            try:
-                answer = self.executor.execute(self.adapter.serialize(probe))
-            except (AdapterError, ValueError, TypeError):
-                return 0
-            body = str(getattr(answer, "body", "") or "").replace(" ", "")
-            # Milvus returns the primary key as a number: count the id fields, not the digits.
-            visible = sum(
-                1 for value in ids if f'"id":{value},' in body or f'"id":{value}}}' in body
-            )
-            if visible == 0:
-                return 0
-            if attempt < 5:
-                time.sleep(0.5)
-        return visible
 
     def _wait_for_compaction(self, query, result) -> None:
         """Follow the compaction job the backend just accepted until it settles.
@@ -829,10 +690,9 @@ class FuzzEngine:
     def _settle_lifecycle(self, query, result) -> None:
         """Wait briefly for a management effect that is not visible when the call returns.
 
-        Building an index answers before the index is usable, and loading a collection whose index
-        is still being built is refused with 700 ("index not found"). A bounded probe closes that
-        window, so the next operation measures the API rather than a race. The probes are not
-        outcomes: they order the stream, they are not counted or archived.
+        Building an index answers before the index is usable, and a delete's delta log has to be
+        flushed before a later operation can observe it. These are ordering probes, not checks:
+        they make no assertion about the response, they only keep the stream from measuring a race.
         """
         if self.executor is None or result is None or not result.succeeded:
             return
@@ -840,15 +700,7 @@ class FuzzEngine:
             self._wait_for_compaction(query, result)
             return
         if query.op == OpKind.DELETE.value:
-            self._settle_delete(query)
-            return
-        if query.op == OpKind.LOAD_PARTITION.value:
-            self._check_partition_scope(query)
-            return
-        if query.op == OpKind.FLUSH.value:
-            # Row counts are refreshed by a flush; checking before one would compare the
-            # backend's stored rows against rows still sitting in a growing segment.
-            self._check_row_count(query)
+            self._flush_after_delete(query)
             return
         if query.op != OpKind.CREATE_INDEX.value:
             return
@@ -871,491 +723,3 @@ class FuzzEngine:
             if self.executor.execute(request).succeeded:
                 return
             time.sleep(0.3)
-
-    def _check(self, query, result) -> dict | None:
-        """Run the oracle checks for one response, plus a companion when the budget allows.
-
-        The per-response checks are free (they only read the body), so they always run. The
-        companion costs one extra request and therefore only a bounded share of queries gets one.
-
-        A family whose answer is not a row list (faceted search) returns no rows and exposes its
-        body through ``Adapter.payload``; the row-only early exit therefore asks for *either* a row
-        list or a payload, so that family is checked while every row-shaped empty response keeps
-        the behaviour it had.
-
-        A negative probe is deliberately invalid, so its expected refusal is classified by
-        :func:`expected_rejection` instead of being checked against row-level invariants; running
-        the row checks on an error body would turn a correctly refused probe into a false
-        ``fts_row_count``/``offset_window`` finding. The same applies to any non-successful
-        response: the response-shape checks assume a successful row payload.
-        """
-        if query.negative is not None:
-            self.check_skips["negative_probe"] += 1
-            return None
-        if not getattr(result, "succeeded", False):
-            self.check_skips["unsuccessful_response"] += 1
-            return None
-        if query.kind is QueryKind.FACET:
-            rows = []
-            payload = self.adapter.facet_payload(result)
-        elif query.kind is QueryKind.LIFECYCLE:
-            rows = []
-            payload = self.adapter.lifecycle_payload(result)
-        else:
-            rows = (
-                self.adapter.grouped_rows(result, query.group_by)
-                if query.group_by is not None
-                else self.adapter.rows(result)
-            )
-            payload = self.adapter.payload(result)
-        empty = not rows and not payload and query.kind is not QueryKind.FTS
-        if empty and query.equivalent_filter is None:
-            # An FTS answer may legitimately be empty; the token index can still say it should
-            # not have been. An empty filtered result is otherwise skipped, except when the
-            # expression-equivalence companion still has something to compare.
-            self.check_skips["empty_response"] += 1
-            return None
-        observation = Observation(
-            query=query,
-            rows=rows,
-            collection_rows=self.generator.state.row_count,
-            vocabulary=self.vocabulary,
-            columns=self.generator.state.columns,
-            payload=payload,
-            text_profiles=self.generator.state.text_profiles,
-            blocks=self.adapter.blocks(result),
-        )
-        checked = ["response"]
-        violations: list[Violation] = [] if empty else list(check_response(observation))
-        if not empty:
-            self.response_checks += 1
-        companion_record: dict | None = None
-        if (
-            self.executor is not None
-            and self.oracle_rate > 0
-            and self.scheduling_random.random() < self.oracle_rate
-        ):
-            if query.kind is QueryKind.FACET:
-                companion_record = self._check_facet(query, observation, violations, checked)
-            elif query.kind is QueryKind.SEARCH_AGG:
-                # The strongest check this family has: the same grouping answered by the
-                # scalar-query endpoint, which recomputes every bucket exactly.
-                companion_record = self._check_aggregation(query, observation, violations, checked)
-            elif query.kind is QueryKind.ANALYZER:
-                # Token sequences must be identical when withDetail/withHash is toggled, and on a
-                # repeated identical request.
-                companion_record = self._check_analyzer(query, observation, violations, checked)
-            elif query.kind is QueryKind.FTS:
-                companion_record = self._check_fts(query, observation, violations, checked)
-            elif query.filter_template is not None:
-                # The strongest check the template family has: the same query with inline
-                # literals must answer identically. It takes precedence over the axis-specific
-                # companions because it needs no other fact about the query.
-                companion_record = self._check_template(query, observation, violations, checked)
-            elif query.equivalent_filter is not None:
-                companion_record = self._check_filter_equivalence(
-                    query, observation, violations, checked
-                )
-            elif query.kind is QueryKind.HYBRID:
-                companion_record = self._check_hybrid(query, observation, violations, checked)
-            elif query.kind is QueryKind.QUERY and query.group_by_fields:
-                companion_record = self._check_query_groups(query, observation, violations, checked)
-            elif query.group_by is not None:
-                companion_record = self._check_grouped(query, observation, violations, checked)
-            elif query.kind in (QueryKind.VECTOR, QueryKind.FILTERED_VECTOR) and query.filter is not None:
-                # Cross-endpoint: every id the filtered search returned must be selected by the
-                # same filter on the scalar-query endpoint.
-                companion_record = self._check_search_query(query, observation, violations, checked)
-            else:
-                companion_record = self._check_legacy(query, observation, violations, checked)
-        if not violations and companion_record is None:
-            # Nothing was checked that could have failed; keep the archive free of empty reports.
-            return None
-        report: dict = {
-            "checked": checked,
-            "violations": [violation.to_dict() for violation in violations],
-        }
-        if companion_record is not None:
-            report["companion"] = companion_record
-        return report
-
-    def _observe(self, query: QuerySpec, rows: list[dict]) -> Observation:
-        return Observation(
-            query=query,
-            rows=rows,
-            collection_rows=self.generator.state.row_count,
-            vocabulary=self.vocabulary,
-            columns=self.generator.state.columns,
-            text_profiles=self.generator.state.text_profiles,
-        )
-
-    def _check_hybrid(self, query, observation, violations, checked) -> dict | None:
-        """Replay every sub-request as a plain search and check subset + exact rerank scores."""
-        companions = hybrid_companions_for(query, self.generator.state.vector_metrics)
-        if not companions:
-            return None
-        sub_observations: list[Observation] = []
-        codes: list = []
-        for companion in companions:
-            companion_result = self._execute_companion(companion)
-            if companion_result is None:
-                return None
-            codes.append(companion_result.vdb_code)
-            sub_rows = self.adapter.rows(companion_result)
-            if not sub_rows:
-                return None
-            sub_observations.append(self._observe(companion, sub_rows))
-        violations.extend(check_hybrid(observation, sub_observations))
-        checked.append("hybrid")
-        return {
-            "changed": {"sub_limits": [sub.limit for sub in query.sub_requests]},
-            "vdb_code": codes,
-            "rows": [len(sub.rows) for sub in sub_observations],
-        }
-
-    def _check_grouped(self, query, observation, violations, checked) -> dict | None:
-        """Compare a grouped response against its ungrouped (or unpaged grouped) companion."""
-        companion = grouped_companion_for(query, self.vocabulary)
-        if companion is None:
-            return None
-        companion_result = self._execute_companion(companion)
-        if companion_result is None:
-            return None
-        companion_rows = self.adapter.rows(companion_result)
-        if not companion_rows:
-            return None
-        companion_observation = self._observe(companion, companion_rows)
-        if companion.group_by is None:
-            violations.extend(check_grouping(observation, companion_observation))
-            checked.append("group_consistency")
-        else:
-            violations.extend(check_group_window(paged=observation, unpaged=companion_observation))
-            checked.append("group_offset_window")
-        return {
-            "changed": {"group_by": companion.group_by, "limit": companion.limit, "offset": companion.offset},
-            "vdb_code": companion_result.vdb_code,
-            "rows": len(companion_rows),
-        }
-
-    def _check_template(self, query, observation, violations, checked) -> dict | None:
-        """Re-send the same query with inline literals and compare the two answers."""
-        companion = replace(query, filter_template=None, query_id=query.query_id)
-        companion_result = self._execute_companion(companion)
-        if companion_result is None or not getattr(companion_result, "succeeded", False):
-            return None
-        companion_rows = self.adapter.rows(companion_result)
-        if not companion_rows:
-            return None
-        companion_observation = self._observe(companion, companion_rows)
-        violations.extend(check_template_equivalence(observation, companion_observation))
-        checked.append("template_equivalence")
-        return {
-            "changed": {"filter_template": None},
-            "vdb_code": companion_result.vdb_code,
-            "rows": len(companion_rows),
-        }
-
-    def _check_filter_equivalence(self, query, observation, violations, checked) -> dict | None:
-        """Compare the original filter with a semantics-preserving rewrite on the query endpoint."""
-        original = filter_equivalence_companion_for(query, query.filter, self.vocabulary)
-        variant = filter_equivalence_companion_for(
-            query, query.equivalent_filter, self.vocabulary
-        )
-        if original is None or variant is None:
-            return None
-        original_result = self._execute_companion(original)
-        variant_result = self._execute_companion(variant)
-        if (
-            original_result is None
-            or variant_result is None
-            or not getattr(original_result, "succeeded", False)
-            or not getattr(variant_result, "succeeded", False)
-        ):
-            return None
-        original_rows = self.adapter.rows(original_result)
-        variant_rows = self.adapter.rows(variant_result)
-        if original_rows is None or variant_rows is None:
-            return None
-        violations.extend(
-            check_filter_equivalence(
-                self._observe(original, original_rows),
-                self._observe(variant, variant_rows),
-            )
-        )
-        checked.append(CHECK_FILTER_EQUIVALENCE)
-        return {
-            "changed": {"filter": "equivalent-rewrite"},
-            "vdb_codes": [original_result.vdb_code, variant_result.vdb_code],
-            "rows": [len(original_rows), len(variant_rows)],
-        }
-
-    def _observe_payload(self, query: QuerySpec, payload: dict) -> Observation:
-        """An observation for a family whose answer is a payload, not a row list."""
-        return Observation(
-            query=query,
-            payload=payload,
-            collection_rows=self.generator.state.row_count,
-            vocabulary=self.vocabulary,
-            columns=self.generator.state.columns,
-            text_profiles=self.generator.state.text_profiles,
-        )
-
-    def _check_facet(self, query, observation, violations, checked) -> dict | None:
-        """Re-send an identical facet request and require the same value/count list."""
-        companion = replace(query, query_id=query.query_id)
-        companion_result = self._execute_companion(companion)
-        if companion_result is None or not getattr(companion_result, "succeeded", False):
-            return None
-        payload = self.adapter.facet_payload(companion_result)
-        if not payload:
-            return None
-        repeated = Observation(
-            query=companion,
-            rows=[],
-            collection_rows=self.generator.state.row_count,
-            vocabulary=self.vocabulary,
-            payload=payload,
-            columns=self.generator.state.columns,
-        )
-        violations.extend(check_facet_repeatability(observation, repeated))
-        checked.append(CHECK_FACET_REPEAT)
-        if query.filter is not None and query.facet is not None and query.facet.exact:
-            count_request = self.adapter.facet_count_request(query)
-            if count_request is not None:
-                count_result = self.executor.execute(count_request)
-                total = (
-                    self.adapter.facet_count(count_result)
-                    if count_result is not None
-                    else None
-                )
-                if total is not None:
-                    violations.extend(check_facet_total_count(observation, total))
-                    checked.append(CHECK_FACET_TOTAL)
-            profile = self.generator.state.columns.get(query.facet.field)
-            if profile is None or not profile.array:
-                bucket_counts: dict = {}
-                hits = (
-                    (observation.payload.get("result") or {}).get("hits")
-                    if isinstance(observation.payload, dict)
-                    else None
-                )
-                for hit in hits if isinstance(hits, list) else []:
-                    if not isinstance(hit, dict) or "value" not in hit:
-                        continue
-                    value = hit["value"]
-                    bucket_request = self.adapter.facet_bucket_count_request(query, value)
-                    if bucket_request is None:
-                        continue
-                    bucket_result = self.executor.execute(bucket_request)
-                    bucket_total = (
-                        self.adapter.facet_count(bucket_result)
-                        if bucket_result is not None
-                        else None
-                    )
-                    if bucket_total is not None:
-                        bucket_counts[value] = bucket_total
-                if bucket_counts:
-                    violations.extend(check_facet_bucket_counts(observation, bucket_counts))
-                    checked.append(CHECK_FACET_BUCKET)
-        return {"changed": {}, "vdb_code": companion_result.vdb_code, "rows": 0}
-
-    def _check_analyzer(self, query, observation, violations, checked) -> dict | None:
-        """Replay the analyzer's flag variants and require identical token sequences.
-
-        Three companions are used: ``withDetail`` toggled, ``withHash`` toggled, and the identical
-        request. The first two must not change tokenisation (the flags only add fields); the third
-        must be byte-for-byte repeatable. Any companion that fails to execute makes the whole
-        comparison silent rather than producing a verdict from a partial replay.
-        """
-        companions = analyzer_companions_for(query)
-        if not companions:
-            return None
-        executions: list[dict] = []
-        codes: list = []
-        for check_name, companion in companions:
-            companion_result = self._execute_companion(companion)
-            if companion_result is None or not getattr(companion_result, "succeeded", False):
-                return None
-            companion_payload = self.adapter.payload(companion_result)
-            if not companion_payload:
-                return None
-            companion_observation = self._observe_payload(companion, companion_payload)
-            violations.extend(
-                check_analyzer_equivalence(
-                    observation,
-                    companion_observation,
-                    check_name,
-                    exact=check_name == "analyzer_repeatability",
-                )
-            )
-            checked.append(check_name)
-            codes.append(companion_result.vdb_code)
-            executions.append(
-                {
-                    "with_detail": companion.with_detail,
-                    "with_hash": companion.with_hash,
-                    "results": len(
-                        (companion_payload.get("data") or {}).get("results") or []
-                    ),
-                }
-            )
-        return {"changed": executions, "vdb_code": codes}
-
-    def _check_fts(self, query, observation, violations, checked) -> dict | None:
-        """Compare a paged FTS window with the same query without an offset.
-
-        The BM25 set itself is checked per response against the profiled token index; this
-        companion adds the one cross-response relation the family can promise without assuming
-        block stability: ``offset=k, limit=m`` equals rows ``k..k+m`` of the unpaginated order.
-        """
-        companion = fts_companion_for(query)
-        if companion is None:
-            # No offset: bridge BM25 to the same filter's TEXT_MATCH query instead.
-            if not self.vocabulary.supports_text_match:
-                return None
-            companion = fts_text_companion_for(query, self.vocabulary)
-            if companion is None:
-                return None
-            companion_result = self._execute_companion(companion)
-            if companion_result is None or not getattr(companion_result, "succeeded", False):
-                return None
-            companion_rows = self.adapter.rows(companion_result)
-            if companion_rows is None:
-                return None
-            companion_observation = self._observe(companion, companion_rows)
-            violations.extend(check_fts_text_match(observation, companion_observation))
-            checked.append(CHECK_FTS_TEXT_MATCH)
-            return {
-                "changed": {"kind": "query", "limit": 0, "text_match": query.text},
-                "vdb_code": companion_result.vdb_code,
-                "rows": len(companion_rows),
-            }
-        companion_result = self._execute_companion(companion)
-        if companion_result is None or not getattr(companion_result, "succeeded", False):
-            return None
-        companion_rows = self.adapter.rows(companion_result)
-        if not companion_rows:
-            return None
-        companion_observation = self._observe(companion, companion_rows)
-        violations.extend(check_offset_window(paged=observation, unpaged=companion_observation))
-        checked.append(CHECK_FTS_WINDOW)
-        return {
-            "changed": {"offset": None},
-            "vdb_code": companion_result.vdb_code,
-            "rows": len(companion_rows),
-        }
-
-    def _check_aggregation(self, query, observation, violations, checked) -> dict | None:
-        """Recompute a faceted search's buckets on the scalar-query endpoint and compare them.
-
-        Two endpoints answer the same grouping over the same predicate, so once every bucket holds
-        its whole group the answers must agree entity for entity. The gate lives in
-        ``check_aggregation_matches_query``: without a complete profile, a page wide enough for
-        every group and a per-bucket window at least as large as the biggest group, a bucket is
-        legitimately truncated and the check stays silent.
-        """
-        companion = aggregation_companion_for(
-            query,
-            self.vocabulary,
-            self.generator.state.scalar_fields,
-        )
-        if companion is None:
-            return None
-        companion_result = self._execute_companion(companion)
-        if companion_result is None:
-            return None
-        companion_rows = self.adapter.rows(companion_result)
-        if not companion_rows:
-            return None
-        companion_observation = self._observe(companion, companion_rows)
-        violations.extend(check_aggregation_matches_query(observation, companion_observation))
-        checked.append("search_agg_matches_query")
-        return {
-            "changed": {"kind": "query", "group_by_fields": list(companion.group_by_fields)},
-            "vdb_code": companion_result.vdb_code,
-            "rows": len(companion_rows),
-            # Whether the buckets were complete enough to compare entity for entity: the archive
-            # then says how many of the companions actually produced a verdict.
-            "compared": aggregation_replay_applies(observation),
-        }
-
-    def _check_query_groups(self, query, observation, violations, checked) -> dict | None:
-        """Compare a paged, grouped scalar-query response against its unpaged window.
-
-        Measured on Milvus 3.0.3: ``offset`` skips whole groups and ``orderByFields`` orders them,
-        so the paged group sequence must be the same window of the unpaginated one. A grouped
-        query without an ordering gets no companion (the server's group order is then not promised
-        to be stable), and the check stays silent rather than guessing.
-        """
-        companion = query_group_companion_for(query, self.vocabulary)
-        if companion is None:
-            return None
-        companion_result = self._execute_companion(companion)
-        if companion_result is None:
-            return None
-        companion_rows = self.adapter.rows(companion_result)
-        if not companion_rows:
-            return None
-        companion_observation = self._observe(companion, companion_rows)
-        violations.extend(check_query_window(paged=observation, unpaged=companion_observation))
-        checked.append("query_offset_window")
-        return {
-            "changed": {"limit": companion.limit, "offset": companion.offset},
-            "vdb_code": companion_result.vdb_code,
-            "rows": len(companion_rows),
-        }
-
-    def _check_search_query(self, query, observation, violations, checked) -> dict | None:
-        """Compare a filtered search with the scalar-query endpoint's full matching id set."""
-        companion = query_filter_companion_for(query, self.vocabulary)
-        if companion is None:
-            return None
-        companion_result = self._execute_companion(companion)
-        if companion_result is None or not getattr(companion_result, "succeeded", False):
-            return None
-        companion_rows = self.adapter.rows(companion_result)
-        if companion_rows is None:
-            return None
-        companion_observation = self._observe(companion, companion_rows)
-        violations.extend(check_search_query_subset(observation, companion_observation))
-        checked.append(CHECK_SEARCH_QUERY)
-        violations.extend(check_filter_recall(observation, companion_observation))
-        checked.append(CHECK_FILTER_RECALL)
-        return {
-            "changed": {"kind": "query", "limit": 0, "output_fields": [self.vocabulary.id_field]},
-            "vdb_code": companion_result.vdb_code,
-            "rows": len(companion_rows),
-        }
-
-    def _check_legacy(self, query, observation, violations, checked) -> dict | None:
-        """The original prefix/offset-window companion path."""
-        companion = companion_for(query, self.vocabulary)
-        if companion is None:
-            return None
-        companion_result = self._execute_companion(companion)
-        if companion_result is None:
-            return None
-        companion_rows = self.adapter.rows(companion_result)
-        if not companion_rows:
-            return None
-        companion_observation = self._observe(companion, companion_rows)
-        if companion.offset is None and query.offset is not None:
-            violations.extend(check_offset_window(paged=observation, unpaged=companion_observation))
-            checked.append("offset_window")
-        else:
-            violations.extend(check_prefix(larger=observation, smaller=companion_observation))
-            checked.append("prefix")
-        # Only the delta is recorded: the companion differs from the primary query in
-        # exactly one axis, so the primary query in the archive describes the rest.
-        return {
-            "changed": {"limit": companion.limit, "offset": companion.offset},
-            "vdb_code": companion_result.vdb_code,
-            "rows": len(companion_rows),
-        }
-
-    def _execute_companion(self, companion):
-        try:
-            request = self.adapter.serialize(companion)
-        except (AdapterError, ValueError, TypeError):
-            return None
-        return self.executor.execute(request)

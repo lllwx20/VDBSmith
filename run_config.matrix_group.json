@@ -6,7 +6,6 @@
   "seed": 2027,
   "profile": true,
   "send": true,
-  "oracle_rate": 1.0,
   "scalar_query_rate": 0.3,
   "query_agg_rate": 1.0,
   "expr_param_rate": 0.2,
@@ -19,5 +18,7 @@
   "selectivity_rate": 0.2,
   "text_match_rate": 0.0,
   "scheduling": false,
-  "output_dir": "output/matrix-group"
+  "output_dir": "output/matrix-group",
+  "mutate_rate": 0.4,
+  "queue_size": 0
 }

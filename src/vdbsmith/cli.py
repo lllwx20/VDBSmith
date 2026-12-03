@@ -49,7 +49,8 @@ RUN_DEFAULTS: dict[str, Any] = {
     "stateful_workers": 1,
     "stateful_conflict_every": 5,
     "state_config": "",
-    "oracle_rate": 0.1,
+    "mutate_rate": 0.4,
+    "queue_size": 0,
     "scalar_query_rate": DEFAULT_SCALAR_QUERY_RATE,
     "reversed_range_rate": 0.0,
     "group_rate": 0.0,
@@ -65,7 +66,6 @@ RUN_DEFAULTS: dict[str, Any] = {
     "negative_rate": 0.0,
     "selectivity_rate": 0.0,
     "text_match_rate": 0.0,
-    "expr_equiv_rate": 0.0,
     "literal_chaos_rate": 0.0,
     "search_chaos_rate": 0.0,
     "json_array_rate": 0.0,
@@ -152,7 +152,8 @@ def apply_run_config(parser: argparse.ArgumentParser, args: argparse.Namespace) 
 #: replaced, and the change is printed.
 SCENE_PROFILE: dict[str, Any] = {
     "phase": Phase.RANDOM.value,
-    "oracle_rate": 1.0,
+    "mutate_rate": 0.4,
+    "queue_size": 0,
     "scheduling": False,
     "scalar_query_rate": 0.15,
     "query_agg_rate": 0.3,
@@ -168,7 +169,6 @@ SCENE_PROFILE: dict[str, Any] = {
     "negative_rate": 0.1,
     "selectivity_rate": 0.2,
     "text_match_rate": 0.3,
-    "expr_equiv_rate": 0.2,
     "literal_chaos_rate": 0.3,
     "search_chaos_rate": 0.5,
     "lifecycle_rate": 0.05,
@@ -274,7 +274,6 @@ def _assemble_engine(
             negative_rate=args.negative_rate,
             selectivity_rate=args.selectivity_rate,
             text_match_rate=args.text_match_rate,
-            expr_equiv_rate=args.expr_equiv_rate,
             literal_chaos_rate=args.literal_chaos_rate,
             search_chaos_rate=args.search_chaos_rate,
             json_array_rate=args.json_array_rate,
@@ -282,7 +281,8 @@ def _assemble_engine(
         ),
         adapter,
         executor,
-        oracle_rate=args.oracle_rate,
+        mutate_rate=args.mutate_rate,
+        queue_size=args.queue_size,
         lifecycle_settle=args.lifecycle_settle,
         scheduling_seed=args.seed,
         scheduling_enabled=args.scheduling,
@@ -369,10 +369,19 @@ def main() -> None:
         help="read the row count and scalar value samples from the target (needs --config), so filter literals come from the data",
     )
     parser.add_argument(
-        "--oracle-rate",
+        "--mutate-rate",
         type=float,
         default=None,
-        help="share of queries that also get a companion request for the cross-response oracle checks (0 disables)",
+        help=(
+            "share of iterations that mutate a query from the sent-query queue instead of "
+            "generating a fresh one (default 0.4, i.e. 60/40 fresh/mutation)"
+        ),
+    )
+    parser.add_argument(
+        "--queue-size",
+        type=int,
+        default=None,
+        help="maximum number of sent queries kept in the FIFO mutation queue (0 keeps every one)",
     )
     parser.add_argument(
         "--scalar-query-rate",
@@ -459,16 +468,6 @@ def main() -> None:
         help=(
             "share of random-phase queries that get a TEXT_MATCH/PHRASE_MATCH predicate on an "
             "enable_match text field; needs a profiled token index (default 0)"
-        ),
-    )
-    parser.add_argument(
-        "--expr-equiv-rate",
-        type=float,
-        default=None,
-        help=(
-            "share of random-phase queries whose filter gets a semantics-preserving rewrite "
-            "(double negation, operand swap, De Morgan, IN expansion); the two query endpoints "
-            "must return the same ids (default 0)"
         ),
     )
     parser.add_argument(
@@ -560,8 +559,8 @@ def main() -> None:
         type=float,
         default=None,
         help=(
-            "share of facet requests that carry a filter on the facet field itself; such filters "
-            "let the exact-count oracle reuse the profiled column counts (default 0.5)"
+            "share of facet requests that carry a filter on the facet field itself, which keeps "
+            "the filter constant inside each bucket (default 0.5)"
         ),
     )
     parser.add_argument(
@@ -703,8 +702,6 @@ def main() -> None:
         parser.error("--selectivity-rate must be within [0, 1]")
     if not 0.0 <= args.text_match_rate <= 1.0:
         parser.error("--text-match-rate must be within [0, 1]")
-    if not 0.0 <= args.expr_equiv_rate <= 1.0:
-        parser.error("--expr-equiv-rate must be within [0, 1]")
     if not 0.0 <= args.literal_chaos_rate <= 1.0:
         parser.error("--literal-chaos-rate must be within [0, 1]")
     if not 0.0 <= args.search_chaos_rate <= 1.0:
@@ -715,8 +712,10 @@ def main() -> None:
         parser.error("--lifecycle-rate must be within [0, 1]")
     if args.lifecycle_gc_wait < 0:
         parser.error("--lifecycle-gc-wait must be non-negative")
-    if not 0.0 <= args.oracle_rate <= 1.0:
-        parser.error("--oracle-rate must be within [0, 1]")
+    if not 0.0 <= args.mutate_rate <= 1.0:
+        parser.error("--mutate-rate must be within [0, 1]")
+    if args.queue_size < 0:
+        parser.error("--queue-size must be non-negative")
     if args.row_count is not None and args.row_count < 0:
         parser.error("--row-count must be non-negative")
     phase = Phase(args.phase)
@@ -934,6 +933,8 @@ def main() -> None:
         "feature_probes": feature_probe_report or {},
         "stateful": stateful_report or {},
         "report_known_issues": args.report_known_issues,
+        "mutate_rate": args.mutate_rate,
+        "queue_size": args.queue_size,
         "reversed_range_rate": args.reversed_range_rate,
         "scalar_query_rate": args.scalar_query_rate,
         "group_rate": args.group_rate,
@@ -949,7 +950,6 @@ def main() -> None:
         "negative_rate": args.negative_rate,
         "selectivity_rate": args.selectivity_rate,
         "text_match_rate": args.text_match_rate,
-        "expr_equiv_rate": args.expr_equiv_rate,
         "literal_chaos_rate": args.literal_chaos_rate,
         "search_chaos_rate": args.search_chaos_rate,
         "json_array_rate": args.json_array_rate,
@@ -959,7 +959,6 @@ def main() -> None:
         "profiled_columns": len(state.columns),
         "text_fields_profiled": len(state.text_profiles),
         "text_tokens": sum(len(profile.token_ids) for profile in state.text_profiles.values()),
-        "oracle_rate": args.oracle_rate,
     }
     try:
         outcomes = engine.run(count, phase, external)
@@ -984,8 +983,8 @@ def _state_query_reader(
     from .executor import HttpExecutor
     from .generator import QueryGenerator
     from .models import Phase, QueryKind
-    from .oracles import query_filter_companion_for
     from .state import StateProfile
+    from .transforms import search_to_query
 
     adapter = runtime.adapter()
     state = StateProfile(
@@ -1039,7 +1038,7 @@ def _state_query_reader(
         if unexpected:
             return f"state query returned ids absent from ledger: {sorted(unexpected)[:6]}"
         if query.kind is QueryKind.FILTERED_VECTOR and query.filter is not None:
-            companion = query_filter_companion_for(query, adapter.vocabulary)
+            companion = search_to_query(query, adapter.vocabulary)
             if companion is not None:
                 expected, error = send(companion)
                 if error:
@@ -1134,18 +1133,10 @@ def _archive(engine: FuzzEngine, args: argparse.Namespace, context: dict[str, An
         "http": getattr(engine.executor, "requests", 0) if engine.executor else 0,
         "generated": len(getattr(engine, "outcomes", []) or []),
     }
-    context["write_verification"] = {
-        "row_count_checks": getattr(engine, "stats_checks", 0),
-        "row_count_mismatch": getattr(engine, "stats_mismatch", 0),
-        "partition_checks": getattr(engine, "partition_checks", 0),
-        "partition_leaks": getattr(engine, "partition_leaks", 0),
-    }
-    context["delete_verification"] = {
-        "checks": getattr(engine, "delete_checks", 0),
-        "leaks": getattr(engine, "delete_leaks", 0),
-    }
-    context["response_checks"] = getattr(engine, "response_checks", 0)
-    context["check_skips"] = dict(getattr(engine, "check_skips", {}) or {})
+    context["sent_queue"] = engine.queue.stats()
+    context["mutation_fallbacks"] = int(getattr(engine, "mutation_fallbacks", 0))
+    context["mutation_decisions"] = int(getattr(engine, "mutation_decisions", 0))
+    context["mutation_successes"] = int(getattr(engine, "mutation_successes", 0))
     teardown = engine.teardown_lifecycle()
     if teardown and teardown.get("dropped") and getattr(args, "lifecycle_gc_wait", 0):
         # Deleting a collection only marks its segments; the collector that frees them

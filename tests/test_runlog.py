@@ -95,19 +95,15 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(summary["http_status_counts"], {"200": 3})
         self.assertEqual(summary["first_message_per_code"], {"1100": "topk [0] is invalid"})
 
-    def test_response_checks_and_skip_reasons_are_reported(self):
-        summary = summarize(
-            [outcome(code=0)],
-            {
-                "response_checks": 7,
-                "check_skips": {"empty_response": 2, "unsuccessful_response": 1},
-            },
-        )
-        self.assertEqual(summary["response_checks"], 7)
-        self.assertEqual(
-            summary["check_skips"],
-            {"empty_response": 2, "unsuccessful_response": 1},
-        )
+    def test_generation_and_mutation_counts_are_reported(self):
+        fresh = outcome(code=0)
+        fresh["generation"] = {"mode": "fresh"}
+        mutated = outcome(code=0)
+        mutated["generation"] = {"mode": "mutation", "rule": "unpaginate", "parent_id": "q-parent"}
+        summary = summarize([fresh, mutated], {"mutation_fallbacks": 1})
+        self.assertEqual(summary["generation_counts"], {"fresh": 1, "mutation": 1})
+        self.assertEqual(summary["mutation_rule_counts"], {"unpaginate": 1})
+        self.assertEqual(summary["mutation_fallbacks"], 1)
 
     def test_coverage_counts_record_optional_query_dimensions(self):
         item = outcome(kind="hybrid")
@@ -513,65 +509,3 @@ class IndexFallbackTests(unittest.TestCase):
         self.assertEqual(summary["transport_errors"], 1)
         self.assertEqual(summary["vdb_code_counts"], {"none": 1})
         self.assertEqual(summary["http_status_counts"], {"None": 1})
-
-
-class OracleAccountingTests(unittest.TestCase):
-    """An answer that is wrong but confident is the one thing a status code cannot show."""
-
-    def outcome(self, violations: list[dict] | None = None, checked: list[str] | None = None) -> dict:
-        outcome = {
-            "query": {"kind": "vector", "limit": 5},
-            "request": {"method": "POST", "path": "/search", "headers": {}, "body": {}},
-            "result": {
-                "status": 200,
-                "elapsed_ms": 1.0,
-                "response_bytes": 10,
-                "error": None,
-                "body": '{"code":0}',
-                "vdb_code": 0,
-                "vdb_message": None,
-            },
-            "adapter_error": None,
-            "new_coverage_or_feature": True,
-        }
-        if violations is not None or checked is not None:
-            outcome["oracle"] = {"checked": checked or ["response"], "violations": violations or []}
-        return outcome
-
-    def test_a_violation_is_a_failure_even_though_the_backend_answered_successfully(self):
-        clean = self.outcome()
-        self.assertFalse(is_failure(clean))
-        violated = self.outcome([{"kind": "ordering", "detail": "not sorted"}])
-        self.assertTrue(is_failure(violated))
-
-    def test_checks_and_violations_are_summarised_by_kind(self):
-        outcomes = [
-            self.outcome(),
-            self.outcome([{"kind": "ordering", "detail": "a"}]),
-            self.outcome([{"kind": "ordering", "detail": "b"}, {"kind": "prefix", "detail": "c"}]),
-        ]
-        summary = summarize(outcomes, {})
-        # Only the two outcomes that carry a report were checked; the first was never inspected.
-        self.assertEqual(summary["oracle_checks"], 2)
-        self.assertEqual(summary["oracle_violations"], 3)
-        self.assertEqual(summary["violation_counts"], {"ordering": 2, "prefix": 1})
-        self.assertEqual(summary["failed"], 2)
-
-    def test_a_run_without_an_oracle_reports_zeros(self):
-        summary = summarize([self.outcome()], {})
-        self.assertEqual(summary["oracle_checks"], 0)
-        self.assertEqual(summary["oracle_violations"], 0)
-        self.assertEqual(summary["violation_counts"], {})
-
-    def test_a_violating_outcome_is_archived_in_errors_only_mode(self):
-        root = OUTPUT_ROOT / "oracle-violation"
-        self.addCleanup(shutil.rmtree, root, True)
-        outcome = self.outcome([{"kind": "prefix", "detail": "not a prefix"}])
-        location = persist_run(root, [outcome], {}, errors_only=True)
-        self.assertIsNotNone(location.records)
-        archived = json.loads(location.records.read_text(encoding="utf-8"))
-        self.assertEqual(archived[0]["oracle"]["violations"][0]["kind"], "prefix")
-
-
-if __name__ == "__main__":
-    unittest.main()

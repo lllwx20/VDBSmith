@@ -54,7 +54,17 @@ class CliDryRunTests(unittest.TestCase):
         self.assertIsNone(exit_code)
         self.assertEqual(len(payload), 3)
         for outcome in payload:
-            self.assertEqual(set(outcome), {"query", "request", "result", "adapter_error", "new_coverage_or_feature"})
+            self.assertEqual(
+            set(outcome),
+            {
+                "query",
+                "request",
+                "result",
+                "adapter_error",
+                "generation",
+                "new_coverage_or_feature",
+            },
+        )
             self.assertIsNone(outcome["result"])
 
     def test_cli_query_sequence_matches_an_equivalent_engine_run(self):
@@ -329,8 +339,8 @@ class MilvusSetupConfigTests(unittest.TestCase):
             MilvusSetupConfig.from_dict(data)
 
 
-class ProfileAndOracleFlagTests(unittest.TestCase):
-    """The flags that make a run data-driven and checkable."""
+class ProfileAndQueueFlagTests(unittest.TestCase):
+    """The flags that make a run data-driven and mutation-driven."""
 
     def setUp(self):
         self.root = OUTPUT_ROOT / "profile-flags"
@@ -355,10 +365,13 @@ class ProfileAndOracleFlagTests(unittest.TestCase):
         )
         return path
 
-    def test_oracle_rate_is_validated(self):
-        exit_code, _, stderr = run_cli(["--count", "1", "--oracle-rate", "2"])
+    def test_mutate_rate_and_queue_size_are_validated(self):
+        exit_code, _, stderr = run_cli(["--count", "1", "--mutate-rate", "2"])
         self.assertEqual(exit_code, 2)
-        self.assertIn("--oracle-rate", stderr)
+        self.assertIn("--mutate-rate", stderr)
+        exit_code, _, stderr = run_cli(["--count", "1", "--queue-size", "-1"])
+        self.assertEqual(exit_code, 2)
+        self.assertIn("--queue-size", stderr)
 
     def test_row_count_is_validated(self):
         exit_code, _, stderr = run_cli(["--count", "1", "--row-count", "-1"])
@@ -399,16 +412,18 @@ class ProfileAndOracleFlagTests(unittest.TestCase):
         _, _, _ = run_cli_json(
             [
                 "--phase", "random", "--count", "3", "--seed", "7",
-                "--row-count", "12", "--oracle-rate", "0.25",
+                "--row-count", "12", "--mutate-rate", "0.25", "--queue-size", "128",
                 "--output-dir", str(self.root),
             ]
         )
         run = next(path for path in self.root.iterdir() if path.is_dir())
         summary = json.loads((run / SUMMARY_FILE).read_text(encoding="utf-8"))
         self.assertEqual(summary["row_count"], 12)
-        self.assertEqual(summary["oracle_rate"], 0.25)
+        self.assertEqual(summary["mutate_rate"], 0.25)
+        self.assertEqual(summary["queue_size"], 128)
         self.assertEqual(summary["profiled_columns"], 0)
-        self.assertIn("oracle_violations", summary)
+        self.assertIn("generation_counts", summary)
+        self.assertNotIn("oracle_violations", summary)
 
 
 if __name__ == "__main__":
@@ -449,7 +464,7 @@ class ScalarQueryFlagTests(unittest.TestCase):
         _, payload, _ = run_cli_json(
             [
                 "--vdb", "milvus", "--phase", "random", "--count", "60", "--seed", "7",
-                "--scalar-query-rate", "0",
+                "--scalar-query-rate", "0", "--mutate-rate", "0",
                 "--scalar-fields", '{"year":"int"}',
             ]
         )
@@ -531,7 +546,7 @@ class RunConfigCliTests(unittest.TestCase):
         exit_code, _, error = run_cli_json(["--run-config", str(self.write({"oracleRate": 0.5}))])
         self.assertEqual(exit_code, 2)
         self.assertIn("unknown run-config key", error)
-        exit_code, _, error = run_cli_json(["--run-config", str(self.write({"oracle_rate": 2}))])
+        exit_code, _, error = run_cli_json(["--run-config", str(self.write({"mutate_rate": 2}))])
         self.assertEqual(exit_code, 2)
         self.assertIn("within [0, 1]", error)
 

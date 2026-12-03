@@ -66,16 +66,6 @@ class NarrowBackend(Adapter):
         return Request("POST", "/narrow", {"Content-Type": "application/json"}, {"limit": query.limit})
 
 
-class PrefixStableMilvus(ADAPTERS["milvus"]):
-    """Milvus with an exact top-k contract, so the prefix check can be exercised.
-
-    The shipped vocabulary declares the prefix relation unstable because AUTOINDEX is
-    approximate; this subclass isolates the checker from that backend fact.
-    """
-
-    vocabulary = replace(MILVUS_VOCABULARY, topk_prefix_stable=True)
-
-
 class EngineWiringTests(unittest.TestCase):
     def test_generator_kinds_are_narrowed_to_adapter_capabilities(self):
         engine = FuzzEngine(QueryGenerator(make_state(), 0), NarrowBackend())
@@ -110,9 +100,20 @@ class RunTests(unittest.TestCase):
     def test_outcome_record_shape(self):
         engine = FuzzEngine(QueryGenerator(make_state(), 1), ADAPTERS["milvus"]())
         outcome = engine.run(1, Phase.VALID)[0]
-        self.assertEqual(set(outcome), {"query", "request", "result", "adapter_error", "new_coverage_or_feature"})
+        self.assertEqual(
+            set(outcome),
+            {
+                "query",
+                "request",
+                "result",
+                "adapter_error",
+                "generation",
+                "new_coverage_or_feature",
+            },
+        )
         self.assertIsNone(outcome["result"])
         self.assertIsNone(outcome["adapter_error"])
+        self.assertIn(outcome["generation"]["mode"], {"fresh", "mutation"})
         self.assertIsInstance(outcome["new_coverage_or_feature"], bool)
 
     def test_run_is_reproducible(self):
@@ -339,118 +340,6 @@ class NarrowBackendTests(unittest.TestCase):
             NarrowBackend().serialize(query)
 
 
-class RowExecutor:
-    """Answers search requests with rows derived from the request itself.
-
-    ``broken`` reverses the row order (a correct backend never does), and ``shift_ids`` makes the
-    ids depend on the requested limit (so a smaller limit is not a prefix of a larger one). Both
-    give the oracle something to catch without changing anything else.
-    """
-
-    def __init__(self, size: int = 50, broken: bool = False, shift_ids: bool = False):
-        self.size = size
-        self.broken = broken
-        self.shift_ids = shift_ids
-        self.requests = []
-
-    def _group(self, limit: int, offset: int, base: int) -> list[dict]:
-        available = max(0, self.size - offset)
-        return [
-            {"id": base + offset + index, "distance": 1.0 - (offset + index) / 100.0}
-            for index in range(min(max(limit, 0), available))
-        ]
-
-    def execute(self, request):
-        self.requests.append(request)
-        limit = int(request.body.get("limit", 0))
-        offset = int(request.body.get("offset") or 0)
-        vectors = request.body.get("data") or [[0.0]]
-        params = (request.body.get("searchParams") or {}).get("params") or {}
-        if "radius" in params or "range_filter" in params:
-            # A range search narrows the population, and these synthetic scores are never inside a
-            # random range, so an honest stand-in answers with nothing at all.
-            body = json.dumps({"code": 0, "data": []})
-            return ExecutionResult(status=200, elapsed_ms=1.0, response_bytes=len(body), body=body, vdb_code=0)
-        rows: list[dict] = []
-        for group in range(len(vectors)):
-            base = (limit * 100 if self.shift_ids else 0) + group * 1000
-            rows.extend(self._group(limit, offset, base))
-        if self.broken:
-            rows = list(reversed(rows))
-        body = json.dumps({"code": 0, "data": rows})
-        return ExecutionResult(status=200, elapsed_ms=1.0, response_bytes=len(body), body=body, vdb_code=0)
-
-
-class OracleTests(unittest.TestCase):
-    """The engine turns a wrong-but-confident answer into an archived failure."""
-
-    def generator(self, seed: int = 5) -> QueryGenerator:
-        generator = QueryGenerator(make_state(), seed)
-        return generator
-
-    def test_a_consistent_response_produces_no_report(self):
-        engine = FuzzEngine(self.generator(), ADAPTERS["milvus"](), RowExecutor(), oracle_rate=0.0)
-        outcomes = engine.run(6, Phase.RANDOM)
-        self.assertTrue(all("oracle" not in outcome for outcome in outcomes))
-        self.assertFalse([outcome for outcome in outcomes if outcome["result"]["vdb_code"] != 0])
-
-    def test_an_unsorted_response_is_reported_as_a_failure(self):
-        engine = FuzzEngine(self.generator(), ADAPTERS["milvus"](), RowExecutor(broken=True), oracle_rate=0.0)
-        violated = [outcome for outcome in engine.run(6, Phase.RANDOM) if outcome.get("oracle")]
-        self.assertTrue(violated)
-        kinds = {violation["kind"] for outcome in violated for violation in outcome["oracle"]["violations"]}
-        self.assertIn("ordering", kinds)
-        # A violating outcome is a failure even though the backend answered code 0 …
-        self.assertTrue(all(not outcome["new_coverage_or_feature"] for outcome in violated))
-        # … and the request/result are still archived so the finding is reproducible.
-        self.assertEqual(violated[0]["result"]["vdb_code"], 0)
-        self.assertEqual(violated[0]["request"]["path"], "/v2/vectordb/entities/search")
-
-    def test_the_companion_budget_follows_the_oracle_rate(self):
-        quiet = FuzzEngine(self.generator(), ADAPTERS["milvus"](), RowExecutor(), oracle_rate=0.0)
-        quiet.run(8, Phase.RANDOM)
-        self.assertEqual(len(quiet.executor.requests), 8)
-
-        loud = FuzzEngine(self.generator(), ADAPTERS["milvus"](), RowExecutor(), oracle_rate=1.0)
-        loud.run(8, Phase.RANDOM)
-        self.assertGreater(len(loud.executor.requests), 8)
-
-    def test_a_companion_that_is_not_a_prefix_is_reported(self):
-        engine = FuzzEngine(
-            self.generator(), PrefixStableMilvus(), RowExecutor(shift_ids=True), oracle_rate=1.0
-        )
-        outcomes = engine.run(6, Phase.RANDOM)
-        kinds = {
-            violation["kind"]
-            for outcome in outcomes
-            if outcome.get("oracle")
-            for violation in outcome["oracle"]["violations"]
-        }
-        self.assertIn("prefix", kinds)
-        reported = [outcome for outcome in outcomes if outcome.get("oracle", {}).get("companion")]
-        self.assertTrue(reported)
-        self.assertIn("changed", reported[0]["oracle"]["companion"])
-
-    def test_an_approximate_backend_does_not_report_a_prefix(self):
-        # Milvus's default AUTOINDEX is approximate: a different k may explore differently, so
-        # the same synthetic response must not be archived as a prefix violation.
-        engine = FuzzEngine(
-            self.generator(), ADAPTERS["milvus"](), RowExecutor(shift_ids=True), oracle_rate=1.0
-        )
-        outcomes = engine.run(6, Phase.RANDOM)
-        kinds = {
-            violation["kind"]
-            for outcome in outcomes
-            if outcome.get("oracle")
-            for violation in outcome["oracle"]["violations"]
-        }
-        self.assertNotIn("prefix", kinds)
-
-    def test_the_oracle_rate_is_validated(self):
-        with self.assertRaises(ValueError):
-            FuzzEngine(self.generator(), ADAPTERS["milvus"](), None, oracle_rate=2.0)
-
-
 class ExpectedRejectionTests(unittest.TestCase):
     """A refusal that follows from the request shape is reported, not counted as a defect.
 
@@ -622,7 +511,7 @@ class NegativeProbeTests(unittest.TestCase):
         result = self.result(1100)
         reason = expected_rejection(self.query(), result)
         self.assertEqual(reason, "negative:topk_zero")
-        bug = classify_bug(self.query(), result, None, None, reason)
+        bug = classify_bug(self.query(), result, None, reason)
         self.assertEqual(bug, "expected_negative")
         self.assertFalse(
             is_failure(
@@ -634,7 +523,7 @@ class NegativeProbeTests(unittest.TestCase):
         result = self.result(0)
         reason = expected_rejection(self.query(), result)
         self.assertIsNone(reason)
-        bug = classify_bug(self.query(), result, None, None, reason)
+        bug = classify_bug(self.query(), result, None, reason)
         self.assertEqual(bug, "unexpected_acceptance")
         self.assertTrue(is_failure({"result": result.__dict__, "bug_class": bug}))
 
@@ -642,7 +531,7 @@ class NegativeProbeTests(unittest.TestCase):
         result = self.result(500)
         reason = expected_rejection(self.query(), result)
         self.assertIsNone(reason)
-        bug = classify_bug(self.query(), result, None, None, reason)
+        bug = classify_bug(self.query(), result, None, reason)
         self.assertEqual(bug, "unexpected_error")
         self.assertTrue(is_failure({"result": result.__dict__, "bug_class": bug}))
 
@@ -650,16 +539,9 @@ class NegativeProbeTests(unittest.TestCase):
         result = self.result(1100, status=500)
         reason = expected_rejection(self.query(), result)
         self.assertIsNone(reason)
-        bug = classify_bug(self.query(), result, None, None, reason)
+        bug = classify_bug(self.query(), result, None, reason)
         self.assertEqual(bug, "server_error")
         self.assertTrue(is_failure({"result": result.__dict__, "bug_class": bug}))
-
-    def test_the_oracle_never_checks_a_negative_probe(self):
-        # The refusal is the whole verdict; row/offset checks on an error or accepted probe body
-        # would produce false positives such as fts_row_count or offset_window.
-        engine = FuzzEngine(QueryGenerator(make_state(), 0), ADAPTERS["milvus"]())
-        self.assertIsNone(engine._check(self.query(), self.result(1100)))
-        self.assertIsNone(engine._check(self.query(), self.result(0)))
 
 
 class KnownIssueTests(unittest.TestCase):
@@ -741,46 +623,70 @@ class KnownIssueTests(unittest.TestCase):
         self.assertIsNone(known_issue(query, self.outcome_result(0)))
 
 
-class FtsResponseCheckTests(unittest.TestCase):
-    """An empty BM25 page is still checked against the token index."""
+class SentQueueLoopTests(unittest.TestCase):
+    """The main loop is one request per iteration, drawn fresh or mutated from the FIFO queue."""
 
-    def test_an_unexpectedly_empty_fts_page_is_a_count_violation(self):
-        profile = TextProfile(
-            field="text",
-            sparse_field="text_sparse",
-            documents=2,
-            token_ids={"wireless": frozenset({1, 2}), "camera": frozenset({2})},
+    def test_every_iteration_sends_one_request_and_records_it(self):
+        executor = StubExecutor()
+        engine = FuzzEngine(
+            QueryGenerator(make_state(), 9, scalar_query_rate=0.0),
+            ADAPTERS["milvus"](),
+            executor,
+            mutate_rate=0.4,
         )
-        state = make_state(
-            text_fields=("text",),
-            text_vector_fields=frozenset({"text_sparse"}),
-            text_sources={"text": "text_sparse"},
-            text_profiles={"text": profile},
+        outcomes = engine.run(40, Phase.RANDOM)
+        self.assertEqual(len(outcomes), 40)
+        self.assertEqual(len(executor.requests), 40)
+        stats = engine.queue.stats()
+        self.assertEqual(stats["recorded"] + stats["repeats"], 40)
+        self.assertGreaterEqual(stats["size"], 1)
+        self.assertTrue(all("oracle" not in outcome for outcome in outcomes))
+
+    def test_rate_zero_generates_only_fresh_queries(self):
+        engine = FuzzEngine(
+            QueryGenerator(make_state(), 4, scalar_query_rate=0.0),
+            ADAPTERS["milvus"](),
+            StubExecutor(),
+            mutate_rate=0.0,
         )
-        query = QuerySpec(
-            query_id="q-fts",
-            kind=QueryKind.FTS,
-            phase=Phase.RANDOM,
-            collection="demo",
-            vector_field="text_sparse",
-            vector=[],
-            limit=2,
-            metric="BM25",
-            text="wireless camera",
-            text_field="text",
-            output_fields=("year",),
+        outcomes = engine.run(25, Phase.RANDOM)
+        self.assertTrue(all(item["generation"]["mode"] == "fresh" for item in outcomes))
+        self.assertEqual(engine.mutation_decisions, 0)
+
+    def test_rate_one_mutates_after_the_first_query(self):
+        engine = FuzzEngine(
+            QueryGenerator(make_state(), 4, scalar_query_rate=0.0),
+            ADAPTERS["milvus"](),
+            StubExecutor(),
+            mutate_rate=1.0,
         )
-        result = ExecutionResult(
-            status=200,
-            elapsed_ms=1.0,
-            response_bytes=30,
-            body=json.dumps({"code": 0, "data": [], "topks": [0]}),
-            vdb_code=0,
+        outcomes = engine.run(25, Phase.RANDOM)
+        self.assertEqual(outcomes[0]["generation"]["mode"], "fresh")
+        self.assertTrue(all(item["generation"]["mode"] == "mutation" for item in outcomes[1:]))
+        self.assertTrue(all(item["generation"]["rule"] for item in outcomes[1:]))
+        self.assertEqual(engine.mutation_fallbacks, 0)
+
+    def test_a_mutation_names_a_query_that_was_already_sent(self):
+        engine = FuzzEngine(
+            QueryGenerator(make_state(), 4, scalar_query_rate=0.0),
+            ADAPTERS["milvus"](),
+            StubExecutor(),
+            mutate_rate=0.6,
         )
-        engine = FuzzEngine(QueryGenerator(state, 0), ADAPTERS["milvus"](), None)
-        report = engine._check(query, result)
-        self.assertIsNotNone(report)
-        self.assertIn("fts_row_count", {item["kind"] for item in report["violations"]})
+        outcomes = engine.run(50, Phase.RANDOM)
+        seen: set[str] = set()
+        for item in outcomes:
+            generation = item["generation"]
+            if generation["mode"] == "mutation":
+                self.assertIn(generation["parent_id"], seen)
+                self.assertIn(generation["rule"], engine.mutation_rule_counts)
+            seen.add(item["query"]["query_id"])
+
+    def test_the_mutate_rate_and_queue_size_are_validated(self):
+        with self.assertRaisesRegex(ValueError, "mutate_rate"):
+            FuzzEngine(QueryGenerator(make_state(), 0), ADAPTERS["milvus"](), mutate_rate=2.0)
+        with self.assertRaisesRegex(ValueError, "queue_size"):
+            FuzzEngine(QueryGenerator(make_state(), 0), ADAPTERS["milvus"](), queue_size=-1)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,6 @@ from support import make_state
 from vdbsmith.adapters.milvus import render_milvus
 from vdbsmith.generator import QueryGenerator
 from vdbsmith.models import Phase, RawFilter
-from vdbsmith.oracles import Observation, check_filter
 
 
 class JsonArrayFilterTests(unittest.TestCase):
@@ -30,22 +29,6 @@ class JsonArrayFilterTests(unittest.TestCase):
         for query in queries:
             if query.json_array_filter:
                 self.assertIsInstance(query.filter, RawFilter)
-
-    def test_filter_oracle_skips_raw_expression(self):
-        state = make_state()
-        query = list(QueryGenerator(state, seed=7).generate(1, Phase.RANDOM))[0]
-        query = replace(
-            query,
-            filter=RawFilter('meta["color"] == "red"'),
-            json_array_filter=True,
-            limit=1,
-        )
-        observation = Observation(
-            query=query,
-            rows=[{"id": 1}],
-            collection_rows=1,
-        )
-        self.assertEqual(check_filter(observation), [])
 
 
 if __name__ == "__main__":

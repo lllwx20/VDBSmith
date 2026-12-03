@@ -19,8 +19,7 @@ from collections.abc import Iterator
 
 from .adapters.base import NEUTRAL_VOCABULARY, Vocabulary, bound_search_params
 from .axes import Axis, QueryAxes, QueryContext
-from .expressions import ALL_FILTER_FEATURES, constant_truth
-from .expression_algebra import choose_equivalent_filter
+from .expressions import ALL_FILTER_FEATURES
 from .models import FacetRequest, Filter, Phase, QueryKind, QuerySpec, TextPredicate
 from .negatives import apply_random_negative
 from .randomgen import (
@@ -71,7 +70,6 @@ class QueryGenerator:
         negative_rate: float = 0.0,
         selectivity_rate: float = 0.0,
         text_match_rate: float = 0.0,
-        expr_equiv_rate: float = 0.0,
         literal_chaos_rate: float = 0.0,
         search_chaos_rate: float = 0.0,
         json_array_rate: float = 0.0,
@@ -112,8 +110,6 @@ class QueryGenerator:
             raise ValueError(f"selectivity_rate must be within [0, 1], got {selectivity_rate}")
         if not 0.0 <= text_match_rate <= 1.0:
             raise ValueError(f"text_match_rate must be within [0, 1], got {text_match_rate}")
-        if not 0.0 <= expr_equiv_rate <= 1.0:
-            raise ValueError(f"expr_equiv_rate must be within [0, 1], got {expr_equiv_rate}")
         if not 0.0 <= literal_chaos_rate <= 1.0:
             raise ValueError(f"literal_chaos_rate must be within [0, 1], got {literal_chaos_rate}")
         if not 0.0 <= search_chaos_rate <= 1.0:
@@ -153,7 +149,6 @@ class QueryGenerator:
         self.selectivity_rate = selectivity_rate
         #: Share of random-phase queries that get a TEXT_MATCH/PHRASE_MATCH predicate.
         self.text_match_rate = text_match_rate
-        self.expr_equiv_rate = expr_equiv_rate
         self.literal_chaos_rate = literal_chaos_rate
         self.search_chaos_rate = search_chaos_rate
         self.json_array_rate = json_array_rate
@@ -191,13 +186,11 @@ class QueryGenerator:
         self.selectivity_random = random.Random(f"{seed}:selectivity")
         #: TEXT_MATCH/PHRASE_MATCH probes get a tenth stream.
         self.text_match_random = random.Random(f"{seed}:text_match")
-        #: Expression-equivalence rewrites get an eleventh stream.
-        self.expr_equiv_random = random.Random(f"{seed}:expr_equiv")
-        #: Literal-chaos decisions get a twelfth stream.
+        #: Literal-chaos decisions get an eleventh stream.
         self.literal_random = random.Random(f"{seed}:literal")
-        #: Search-chaos decisions get a thirteenth stream.
+        #: Search-chaos decisions get a twelfth stream.
         self.search_chaos_random = random.Random(f"{seed}:search_chaos")
-        #: JSON/Array predicate decisions get a fourteenth stream.
+        #: JSON/Array predicate decisions get a thirteenth stream.
         self.json_array_random = random.Random(f"{seed}:json_array")
         # The vocabulary is the backend's query surface, and it is the *default* source for every
         # capability: a caller can still override one explicitly (the engine narrows the kinds when
@@ -475,7 +468,10 @@ class QueryGenerator:
             # rate of 0 consumes nothing and enabling it shifts no other family.
             operation = lifecycle.draw()
             if operation is not None:
-                return operation
+                # A lifecycle query carries no search decorations, but it still needs the
+                # content-derived id the sent-query queue keys on. ``finalize`` binds parameters
+                # and computes the id without touching the stochastic streams.
+                return self.finalize(operation)
         facet_query = self._facet_query()
         if facet_query is not None:
             return facet_query
@@ -757,7 +753,12 @@ class QueryGenerator:
         return self._with_id(query)
 
     def mutate(self, parent: QuerySpec, phase: Phase) -> QuerySpec:
-        """Make a small, reproducible mutation from a coverage-interesting seed.
+        """Legacy axis mutation kept for the deterministic-phase compatibility tests.
+
+        The fuzz loop does not call this method: it takes a parent from the sent-query queue and
+        uses :class:`vdbsmith.mutations.MutationRegistry`, which applies the companion-derived
+        rules and a separate mutation RNG. This method remains as the old one-axis fallback used
+        by the stream guard and by callers that still want the pre-refactor behaviour.
 
         Exactly one content field changes. Which value is drawn, and whether it differs
         from the parent's, is the axis's business: the vector and filter axes redraw until
@@ -874,19 +875,12 @@ class QueryGenerator:
         return replace(query, kind=kind, text_predicate=predicate)
 
     def _with_id(self, query: QuerySpec) -> QuerySpec:
-        """Return a copy whose ``query_id`` matches its content.
+        """Apply the random-phase decorations, then normalise the query's content id.
 
-        The id is derived from every content field, so it stays stable across runs and
-        across generation order. Note that ``dataclasses.replace`` copies the ``query_id``
-        string verbatim, so any manual ``replace`` on content fields must be re-normalised
-        through this method before the id can be trusted. Optional request axes that were never
-        set are left out of the payload, so adding one to the model does not renumber the queries
-        that do not use it.
-
-        Dependent search parameters are raised here, once, before the id is hashed: a limit or
-        offset mutation can turn a parameter that was valid for the parent's page (``ef``) into
-        one the backend rejects (Milvus requires ``ef >= limit + offset``), and the archived query
-        must match the request that is actually sent.
+        The stochastic decorations (text predicate, selectivity band, negative probe) are a
+        generation concern: they draw from their own streams and must happen exactly once, while
+        the query is being generated.  A mutation never runs them again; it calls
+        :meth:`finalize` directly, which only binds parameters and derives the id.
         """
         if self.text_match_rate > 0 and query.phase is Phase.RANDOM and query.text_predicate is None:
             mutated = self._text_predicate(query)
@@ -914,24 +908,23 @@ class QueryGenerator:
             )
             if mutated is not None:
                 query = mutated
-        # Keep the filter tree and a semantics-preserving rewrite together; the engine compares
-        # the two on the scalar-query endpoint. A template or text predicate changes the wire
-        # shape, so those variants are left alone.
-        if (
-            self.expr_equiv_rate > 0
-            and query.phase is Phase.RANDOM
-            and query.equivalent_filter is None
-            and query.filter is not None
-            and not query.json_array_filter
-            and query.filter_template is None
-            and query.text_predicate is None
-            and query.negative is None
-            and constant_truth(query.filter) is None
-            and self.expr_equiv_random.random() < self.expr_equiv_rate
-        ):
-            variant = choose_equivalent_filter(query.filter, self.expr_equiv_random)
-            if variant is not None:
-                query = replace(query, equivalent_filter=variant)
+        return self.finalize(query)
+
+    def finalize(self, query: QuerySpec) -> QuerySpec:
+        """Bind dependent search parameters and return the query with a content-derived id.
+
+        This is the deterministic half of :meth:`_with_id`, and the only normalisation a mutated
+        query needs.  The id is derived from every content field, so it stays stable across runs
+        and generation order.  ``dataclasses.replace`` copies ``query_id``/``parent_id`` verbatim,
+        so any manual ``replace`` on content fields must pass through here before the id is
+        trusted.  Optional request axes that were never set are left out of the payload, so adding
+        one to the model does not renumber queries that do not use it.
+
+        Dependent search parameters are raised here, once, before the id is hashed: a limit or
+        offset mutation can turn a parameter that was valid for the parent's page (``ef``) into one
+        the backend rejects (Milvus requires ``ef >= limit + offset``), and the archived query must
+        match the request that is actually sent.
+        """
         if query.search_params:
             query = replace(
                 query,

@@ -1,9 +1,10 @@
-"""Semantics-preserving filter rewrites used by the expression-equivalence check.
+"""Semantics-preserving filter rewrites used by the ``filter_rewrite`` mutation rule.
 
 The random generator already varies filter *content*. This module varies the *syntax* while
 keeping the truth value under Milvus' three-valued logic: double negation, commutativity of
-``and``/``or``, De Morgan, and ``in``/``not in`` expansion. Two requests built from the same tree
-must select the same rows; that gives the check a real oracle instead of merely hoping for a crash.
+``and``/``or``, De Morgan, and ``in``/``not in`` expansion. The mutation rule replaces the parent
+filter with one of these variants; the request stays semantically the same while its wire syntax
+changes, which is the kind of variation a pure fuzzer wants without an oracle verdict.
 """
 
 from __future__ import annotations

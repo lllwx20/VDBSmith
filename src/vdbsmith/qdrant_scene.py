@@ -279,7 +279,8 @@ def run_scene(
             "errors_only": args.errors_only,
             "scheduling": args.scheduling,
             "report_known_issues": args.report_known_issues,
-            "oracle_rate": args.oracle_rate,
+            "mutate_rate": args.mutate_rate,
+            "queue_size": args.queue_size,
             "row_count": state.row_count,
             "profiled_columns": len(state.columns),
             "text_fields_profiled": 0,
@@ -289,7 +290,7 @@ def run_scene(
             "reversed_range_rate", "scalar_query_rate", "group_rate", "hybrid_rate",
             "query_agg_rate", "expr_param_rate", "search_agg_rate", "analyzer_rate",
             "fts_rate", "facet_rate", "facet_filter_rate", "facet_exact_rate",
-            "negative_rate", "selectivity_rate", "text_match_rate", "expr_equiv_rate",
+            "negative_rate", "selectivity_rate", "text_match_rate",
             "literal_chaos_rate", "search_chaos_rate", "json_array_rate",
         ):
             context[name] = getattr(args, name, None)

@@ -6,7 +6,6 @@
   "seed": 2026,
   "profile": true,
   "send": true,
-  "oracle_rate": 1.0,
   "scalar_query_rate": 0.0,
   "query_agg_rate": 0.0,
   "expr_param_rate": 0.0,
@@ -19,5 +18,7 @@
   "selectivity_rate": 0.0,
   "text_match_rate": 0.0,
   "scheduling": false,
-  "output_dir": "output/fts-m4"
+  "output_dir": "output/fts-m4",
+  "mutate_rate": 0.4,
+  "queue_size": 0
 }

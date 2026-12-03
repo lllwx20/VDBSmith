@@ -99,13 +99,12 @@ class QdrantEngineTests(unittest.TestCase):
             selectivity_rate=0.2,
         )
 
-    def test_a_random_mixed_run_has_no_serialization_or_oracle_failures(self):
+    def test_a_random_mixed_run_has_no_serialization_or_backend_failures(self):
         executor = FakeQdrantExecutor(row_count=self.state.row_count)
         engine = FuzzEngine(
             self.generator,
             QdrantAdapter(),
             executor,
-            oracle_rate=0.0,
             scheduling_enabled=False,
         )
         outcomes = engine.run(120, Phase.RANDOM)
@@ -117,16 +116,11 @@ class QdrantEngineTests(unittest.TestCase):
                 self.assertFalse(outcome.get("bug_class"))
                 self.assertEqual(outcome["result"]["status"], 200)
                 self.assertTrue(outcome["result"]["body"])
-                if outcome.get("oracle"):
-                    self.assertEqual(outcome["oracle"]["violations"], [])
+                self.assertNotIn("oracle", outcome)
         kinds = {outcome["query"]["kind"] for outcome in outcomes}
         self.assertEqual(kinds, {"vector", "filtered_vector", "query", "hybrid"})
-        # Coverage reporting: every successful non-empty page reached check_response, and nothing
-        # was silently skipped (no negative probes in this run).
-        self.assertEqual(engine.response_checks, 120)
-        self.assertEqual(dict(engine.check_skips), {})
 
-    def test_a_facet_only_run_reaches_the_facet_oracle(self):
+    def test_a_facet_only_run_reaches_every_facet_request(self):
         generator = QueryGenerator(
             self.state,
             seed=11,
@@ -139,18 +133,14 @@ class QdrantEngineTests(unittest.TestCase):
             generator,
             QdrantAdapter(),
             executor,
-            oracle_rate=1.0,
+            mutate_rate=0.0,
             scheduling_enabled=False,
         )
         outcomes = engine.run(20, Phase.RANDOM)
         self.assertEqual(len(outcomes), 20)
         self.assertTrue(all(outcome["query"]["kind"] == "facet" for outcome in outcomes))
         self.assertTrue(all(outcome.get("adapter_error") is None for outcome in outcomes))
-        self.assertEqual(engine.response_checks, 20)
-        self.assertEqual(dict(engine.check_skips), {})
-        self.assertTrue(
-            all("facet_repeatability" in (outcome.get("oracle") or {}).get("checked", []) for outcome in outcomes)
-        )
+        self.assertEqual(executor.requests, 20)
 
 
 if __name__ == "__main__":

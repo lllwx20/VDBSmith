@@ -880,8 +880,8 @@ class MilvusAdapter(Adapter):
 
         Milvus answers a multi-vector request with one flat list: the first ``limit`` rows belong to
         the first query vector, the next ``limit`` to the second, and so on -- unless a range search
-        is involved, in which case the blocks have different sizes (see
-        ``vdbsmith.oracles._groups``).
+        is involved, in which case the blocks have different sizes (see ``Adapter.blocks``, which
+        keeps one block per query vector for callers that need the split).
 
         An aggregation response is *not* a row list: ``data`` holds one bucket block per query
         vector. Returning those as rows would let row-shaped checks reason about a dict with a

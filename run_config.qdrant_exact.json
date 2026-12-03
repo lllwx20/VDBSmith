@@ -6,9 +6,12 @@
   "seed": 7,
   "send": true,
   "profile": true,
-  "search_params": {"exact": true},
-  "oracle_rate": 0.8,
+  "search_params": {
+    "exact": true
+  },
   "scalar_query_rate": 0.2,
   "hybrid_rate": 0.0,
-  "output_dir": "output/qdrant-exact"
+  "output_dir": "output/qdrant-exact",
+  "mutate_rate": 0.4,
+  "queue_size": 0
 }

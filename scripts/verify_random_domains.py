@@ -19,7 +19,7 @@ from vdbsmith.models import Phase, QueryKind  # noqa: E402
 from vdbsmith.adapters.milvus import MILVUS_VOCABULARY  # noqa: E402
 from vdbsmith.generator import QueryGenerator  # noqa: E402
 from vdbsmith.negatives import NEGATIVE_CASES  # noqa: E402
-from vdbsmith.oracles import parse_aggregation  # noqa: E402
+from vdbsmith.transforms import parse_aggregation  # noqa: E402
 from vdbsmith.selectivity import SELECTIVITY_BANDS  # noqa: E402
 from vdbsmith.state import ColumnProfile, StateProfile  # noqa: E402
 

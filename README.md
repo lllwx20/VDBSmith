@@ -11,12 +11,12 @@ A small, standalone Python framework for generating structured vector-database q
 
 ```text
 StateProfile -> QueryGenerator -> QuerySpec -> Adapter -> Request
-     ^               |            |         |
-     |               v            v         v
-  backends/       Vocabulary   oracles.py  Executor
- (prepare/profile) (backend)    SeedCorpus       |
-                                                 v
-                                              runlog
+     ^               |            ^    |         |
+     |               v            |    v         v
+  backends/       Vocabulary   mutations.py  Executor
+ (prepare/profile) (backend)   queue.py          |
+     |               |            |              v
+     +---------------+------------+-----------> runlog
 ```
 
 - `models.py`: database-independent query and filter representation (comparison, `in`, `like`,
@@ -35,16 +35,18 @@ StateProfile -> QueryGenerator -> QuerySpec -> Adapter -> Request
 - `dataset.py`: backend-neutral dataset config and deterministic row generation, shared by every
   preparer so two backends are fed by exactly the same rows.
 - `executor.py`: executes requests and captures status, latency, errors, and the response body.
-- `feedback.py`: coverage signals, corpus scheduling and per-axis decay.
-- `oracles.py`: the self-consistency checks that turn a confident answer into a verdict.
-- `engine.py`: connects generation, execution, checking, feedback, and seed retention.
+- `feedback.py`: coverage signals, novelty tracking and per-axis decay.
+- `transforms.py`: the companion deltas as pure query-to-query transformations.
+- `mutations.py`: the mutation rules, guards and weighted selection built on those transforms.
+- `queue.py`: the FIFO queue of every sent query, and the single seam for future metric weighting.
+- `engine.py`: the 60/40 loop -- generate fresh or mutate a queued query, dispatch, record, repeat.
 
 Value domains live in `axes.py`, one axis per domain, and the *backend's* domains -- its accepted
 top-k, its offset bound, its search parameter names, which of its metrics sort by similarity, which
 filter nodes it can express, and the row keys its responses use -- live in its `Vocabulary`. Nothing
-outside `adapters/` and `backends/` names a backend: the generator, the random phase, the oracle,
-the CLI and the scheduler read the vocabulary and the runtime they are handed. That is what makes a
-backend replaceable, and a new one addable without touching six modules.
+outside `adapters/` and `backends/` names a backend: the generator, the random phase, the mutation
+rules, the CLI and the scheduler read the vocabulary and the runtime they are handed. That is what
+makes a backend replaceable, and a new one addable without touching six modules.
 
 The order in which the generator draws its axes is a compatibility contract: `query_id` values
 derive from query content, so changing the draw order changes every id and breaks coverage
@@ -100,7 +102,7 @@ names and filter vocabulary instead of Milvus's.
        def serialize(self, query: QuerySpec) -> Request:
            ...
 
-       def rows(self, result):          # enables the oracle checks that need rows
+       def rows(self, result):          # optional response parsing for callers that need rows
            ...
    ```
 
@@ -109,10 +111,9 @@ names and filter vocabulary instead of Milvus's.
 
 Everything else follows from the vocabulary: which limits and offsets the random phase may draw,
 which parameter names it attaches, which filter nodes it may use, whether it draws batch requests,
-whether the oracle can check ordering (it needs `similarity_metrics`) and range bounds (it needs
-`range_search`), and which row keys it reads. A field left at its default makes the dependent
-behaviour *stop* rather than guess -- an unknown ceiling means no ceiling bucket, an unmeasured
-metric direction means no ordering verdict.
+and which row keys its responses use. A field left at its default makes the dependent generation
+*stop* rather than guess -- an unknown ceiling means no ceiling bucket, an unmeasured metric
+direction means no ordering-dependent family.
 
 Rendering is the backend's business, like the wire format: `render_milvus` is Milvus's expression
 renderer, and a backend with its own expression language writes its own (see
@@ -194,8 +195,8 @@ python -m vdbsmith --vdb qdrant --config qdrant_config.example.json --scene `
 ```
 
 For a deterministic pagination run, set `params.exact=true` (via `search_params` in a run config
-or `--search-params`). Exact mode makes the prefix and offset-window oracles checkable; the
-approximate default leaves those checks silent:
+or `--search-params`). Exact mode makes repeated pages reproducible; the approximate default does
+not promise that.
 
 ```powershell
 python -m vdbsmith --run-config run_config.qdrant_exact.json
@@ -208,9 +209,8 @@ statuses (422/400/400/422/404), not against Milvus codes.
 Direct facet counts use `--facet-rate` and the dedicated `/collections/{c}/facet` endpoint. The
 generator draws indexed `int`/`string`/`bool` fields, can filter on the facet field (`--facet-filter-rate`)
 or on another profiled scalar field, and can request exact or approximate counts
-(`--facet-exact-rate`). Exact, complete profiles compare each `{value,count}` with the profiled
-column cardinalities; cross-field filters are checked against an independent `points/count`; every
-facet request is repeated at the oracle rate for a stability check.
+(`--facet-exact-rate`). The response is archived as received; the exact/approximate choice is a
+generation axis, not a comparison the fuzzer performs.
 
 ```powershell
 python -m vdbsmith --vdb qdrant --config qdrant_config.example.json --profile `
@@ -220,14 +220,11 @@ python -m vdbsmith --vdb qdrant --config qdrant_config.example.json --profile `
 
 Array and nullable facet keys are now generated and profiled: array bucket counts are element
 multisets (`sum(count)` may exceed the point count), nulls are excluded from buckets and tracked
-separately, and the exact-count oracle only requires scalar null-inclusive completeness where that
-relation holds. `qdrant_config.array.json` is the small array/null facet fixture. Nested JSON paths
+separately. `qdrant_config.array.json` is the small array/null facet fixture. Nested JSON paths
 (`meta.color`, `meta.nested.x`) and UUID-valued keys are also generated; `qdrant_config.nested.json`
-is their fixture. Filtered exact facets additionally compare every returned bucket with an
-independent `points/count`; array buckets skip that check because element multiplicity and point
-count are different quantities. `qdrant_config.large.json` is the 5000-row / 8-segment fixture for
+is their fixture. `qdrant_config.large.json` is the 5000-row / 8-segment fixture for
 `exact=false` and tie-order observation; 1.20.2 returned exact-looking counts even with
-`exact=false`, but the oracle deliberately does not treat that as a cross-version guarantee.
+`exact=false`, but the fuzzer does not treat that as a cross-version guarantee.
 Facet is also a schedulable dimension: `facet_field` / `facet_exact` / filtered shapes enter the
 novelty corpus, and the facet weight decays once new shapes stop appearing, so a large
 `--facet-rate` does not monopolise the run forever. Object arrays use the Qdrant
@@ -334,7 +331,8 @@ is the mixed Milvus workload used for the tests:
   "seed": 2026,
   "profile": true,
   "send": true,
-  "oracle_rate": 0.5,
+  "mutate_rate": 0.4,
+  "queue_size": 0,
   "scalar_query_rate": 0.3,
   "query_agg_rate": 0.5,
   "expr_param_rate": 0.5,
@@ -349,8 +347,8 @@ python -m vdbsmith --run-config run_config.example.json
 ```
 
 `run_config.search_chaos_combo_m4.json` is the canonical full-mode profile: every family rate is
-non-zero, both chaos axes are on, `oracle_rate` is `1.0`, and scheduling is off so the nominal
-rates are kept.
+non-zero, both chaos axes are on, mutation is at the 60/40 default, and scheduling is off so the
+nominal rates are kept.
 
 ```powershell
 python -m vdbsmith --run-config run_config.search_chaos_combo_m4.json
@@ -369,9 +367,10 @@ For depth after the breadth run, use the family-focused configs:
 `run_config.textmatch.json`. Each sets one family rate to `1.0` and the other families to `0.0`,
 while keeping negative/selectivity edge probes.
 `summary.json` now includes `coverage_counts` (`filtered`, `grouped`, `query_grouping`,
-`query_aggregation`, `expr_params`, `offset`, `range`, `text_predicate`, `filter_equivalence`,
-`literal_chaos`, etc.) and `check_counts` (how often each named oracle companion actually ran),
-so the rates can be checked against what actually ran.
+`query_aggregation`, `expr_params`, `offset`, `range`, `text_predicate`,
+`literal_chaos`, etc.), `generation_counts` (`fresh` vs `mutation`) and
+`mutation_rule_counts` (how often each mutation rule produced the next query), so the
+configured rates can be checked against what actually ran.
 
 ### Scene mode: one run, one full lifecycle
 
@@ -379,7 +378,7 @@ so the rates can be checked against what actually ran.
 was seeded earlier, the run creates one whose name derives from `--seed`, seeds it, has the
 preparer build the index and load it, flushes until every row is reachable, profiles what it just
 created, fuzzes that collection, and drops it again -- in one process, through the same executor,
-oracle and archive the queries use.
+mutation queue and archive the queries use.
 
 A scene run is declared in one file, like every other run:
 
@@ -450,15 +449,16 @@ python -m vdbsmith --vdb qdrant --config qdrant_config.example.json `
   --output-dir output/qdrant-lifecycle
 ```
 
-### Expression-equivalence filter check
+### Mutation rate
 
-`--expr-equiv-rate` attaches a semantics-preserving rewrite of a scalar filter (double negation,
-`and`/`or` operand swap, De Morgan, `in`/`not in` expansion, `not(eq)`/`not(in)`/
-`not(is null)` complement, and same-kind flattening). Both trees are sent to the scalar-query
-endpoint and must return the same id set; empty result sets are compared too.
+Mutation is always available: `--mutate-rate` (default `0.4`) is the share of iterations that take
+a query from the sent-query queue and apply a companion-derived rule instead of generating a fresh
+one. `filter_rewrite` is the old expression-equivalence delta used as a mutation: it rewrites the
+filter tree (double negation, operand swap, De Morgan, `in`/`not in` expansion) while keeping the
+request legal. No second request is sent to compare the two trees.
 
 ```powershell
-python -m vdbsmith --run-config run_config.expr_equiv_m4.json
+python -m vdbsmith --phase random --count 200 --mutate-rate 0.4 --queue-size 0
 ```
 
 ### Literal / value chaos
@@ -485,7 +485,7 @@ python -m vdbsmith --run-config run_config.search_chaos_m4.json
 ```
 
 For a combined run, `run_config.search_chaos_combo_m4.json` enables every family plus
-`search_chaos`, `literal_chaos` and `expr_equiv`; `summary.search_chaos_kind_counts` confirms that
+`search_chaos` and `literal_chaos`; `summary.search_chaos_kind_counts` confirms that
 chaos reached hybrid/search_agg/FTS/analyzer as well as vector.
 
 `scripts/search_param_matrix.py` complements this with the boundary cases: too-small `ef`,
@@ -634,7 +634,7 @@ The probe computes expected counts from the stored rows and checks `meta[...]`, 
 
 `--json-array-rate` turns the same predicates into random filters (kept as a `RawFilter` and
 rendered verbatim); scalar evaluation of those rows is deliberately skipped and the
-query/search subset oracle supplies the answer:
+query/search subset relation supplies the expected answer:
 
 ```powershell
 python -m vdbsmith --run-config run_config.json_array_m4.json
@@ -772,11 +772,9 @@ output/fuzz/
 ```
 
 What counts as a failure: a non-zero backend code, a non-2xx/3xx HTTP status, a transport error,
-an adapter that could not build a request, **an oracle violation** -- a response the backend
-reported as successful that breaks an invariant the query itself implies (see
-[what the oracle checks](#what-the-oracle-checks)) -- or an **unexpected acceptance** (an invalid
-negative probe that returned `code 0`). A query the backend accepted is not a failure even when it
-returns no rows. Refusals counted apart instead of as failures are: a scalar query with `limit = 0`
+an adapter that could not build a request, or an **unexpected acceptance** (an invalid negative
+probe that returned `code 0`). A query the backend accepted is not a failure even when it returns
+no rows. Refusals counted apart instead of as failures are: a scalar query with `limit = 0`
 whose predicate is absent or constant (unbounded scan, `1100 empty expression should be used with
 limit`), the empty-result-set `avg` division, and a negative probe that returned one of its
 measured refusal codes. The engine tags them, `summary.json` reports
@@ -785,9 +783,9 @@ measured refusal codes. The engine tags them, `summary.json` reports
 `known_issue_counts` records hybrid empty-result `1805` and REST query `limit=-1` acceptance;
 they are excluded from `failed` by default. Pass `--report-known-issues` to count them as
 failures again when validating a newer build. The summary always describes the **whole** run --
-`count`, `failed`, `vdb_code_counts`, `oracle_checks`, `oracle_violations`, `violation_counts`,
-`expected_rejections`, latencies -- so filtering the archive never hides how much was tested.
-Pass `--no-errors-only` to archive every outcome in `outcomes.json` instead.
+`count`, `failed`, `vdb_code_counts`, `generation_counts`, `mutation_rule_counts`,
+`sent_queue`, `expected_rejections`, latencies -- so filtering the archive never hides how much
+was tested. Pass `--no-errors-only` to archive every outcome in `outcomes.json` instead.
 
 The directory is named `<UTC timestamp>Z-<phase>`; two runs in the same second (or a re-run
 after copying a directory) get a `-1`, `-2`, ... suffix, so a run's files are never mixed with
@@ -922,12 +920,12 @@ Milvus 3.0.3 first (the single capabilities/facts/roadmap document is
 * **Grouping search** (`--group-rate`, default `0`): the same search endpoint with
   `groupingField`/`groupSize`/`strictGroupSize`/`orderByFields`. `limit` counts *groups*,
   `offset` skips groups, and strict mode's page shape is exactly predictable, so the generator
-  favours strict mode and the oracle can assert per-group sizes and orders. A drawn range pair
+  favours strict mode, whose page shape is predictable. A drawn range pair
   is dropped for a grouped query, because the backend rejects the combination (1100).
 * **Hybrid search** (`--hybrid-rate`, default `0`): `POST /v2/vectordb/entities/hybrid_search`
   with 2-3 sub-requests (dense fields, plus raw text on a BM25 function field) and a reranker
   (`rrf` with `k ∈ [1, 16383]`, or `weighted` with per-sub weights in `[0, 1]`). The response
-  distance *is* the rerank score, which lets the oracle recompute the exact ranking client-side.
+  distance *is* the rerank score, so the merge formula is reproducible client-side.
 * **Query aggregation** (`--query-agg-rate`, default `0`): the scalar-query endpoint's *own*
   grouping, sent as `groupByFields` plus aggregation expressions in `outputFields`
   (`count(*)`, `sum`/`avg`/`min`/`max` over a numeric field) and `orderByFields`. Three shapes are
@@ -935,7 +933,7 @@ Milvus 3.0.3 first (the single capabilities/facts/roadmap document is
   rows ordered by one scalar field. The measured rules are enforced before serialization -- `limit`
   counts *groups*, grouping projects only the keys plus the aggregations, `orderByFields` needs an
   explicit positive limit, and a `count(*)` combined with another aggregate cannot be paginated
-  (`limit` must be `0`). The oracle recomputes `count(*)` per group and the ungrouped aggregates
+  (`limit` must be `0`). The generator draws `count(*)` per group and the ungrouped aggregates
   exactly from the column profile, and checks sound range bounds for grouped sums/averages.
 * **Faceted search** (`--search-agg-rate`, default `0`): `searchAggregation` on the ordinary search
   endpoint -- buckets over one or two scalar keys, optional per-bucket metrics
@@ -944,12 +942,10 @@ Milvus 3.0.3 first (the single capabilities/facts/roadmap document is
   bucket block per query vector plus a top-level `aggTopks`. Measured rules are enforced before
   serialization -- `offset`, the grouping axes, `orderByFields` and `ids` are refused alongside an
   aggregation, `limit` must stay a positive top-k, and the endpoint's result-entry budget counts
-  `nq` and the nested level's bucket count, not just `size * topHits`. The oracle checks the
-  response's own arithmetic (`sum == avg * count`, `min <= avg <= max`, a `count` metric equal to
-  the bucket count), that a bucket's count never exceeds the profiled cardinality of its key, that
-  hits are `min(count, window)` rows belonging to the bucket and following the requested sort, and
-  -- once the buckets are complete -- that the same grouping recomputed on `/entities/query` agrees
-  entity for entity.
+  `nq` and the nested level's bucket count, not just `size * topHits`. The response carries the
+  bucket arithmetic (`sum == avg * count`, `min <= avg <= max`, a `count` metric equal to the bucket
+  count), a per-bucket hit window, and -- once the buckets are complete -- the same grouping that
+  `/entities/query` would return; the archive records it as received.
 * **Text analysis** (`--analyzer-rate`, default `0`): `POST /v2/vectordb/common/run_analyzer` with
   one to three strings, a field selector (`fieldName`, using that field's configured analyzer) or an
   inline `analyzerParams` JSON **string** (exactly one of the two; sending both is refused), and the
@@ -970,7 +966,7 @@ Milvus 3.0.3 first (the single capabilities/facts/roadmap document is
 * **TEXT_MATCH / PHRASE_MATCH** (`--text-match-rate`, default `0`): an analysed text predicate
   joined to the scalar filter with `&&`, on fields that declare `enable_match`. The generator
   draws either one token (`TEXT_MATCH`) or an adjacent token pair from the profiled per-document
-  sequences (`PHRASE_MATCH`, slop 0); the oracle checks the returned ids against the exact token
+  sequences (`PHRASE_MATCH`, slop 0); the profiled token index can be compared against the returned ids
   union and, when no scalar filter/offset is present and the page covers `df`, against the whole
   set. Slop 0 phrases are exact against adjacent pairs; BM25 and `TEXT_MATCH` are also compared
   cross-endpoint (`fts_text_match_equivalence`). A 300-query run on the fresh `vdbfuzz_m4`
@@ -1045,108 +1041,69 @@ filter), so the bands work as a regression signal rather than a new finding. The
 remove a stale `filter_template` when they replace the
 filter; selectivity probes do the same.
 
-### What the oracle checks
+### Mutation rules and the sent-query queue
 
-A backend that answers `{"code": 0}` can still be wrong, and only an invariant can tell. Every
-check compares the backend against *itself* -- one response against the query that produced it, or
-two responses that differ in exactly one axis -- so no expected-result fixture is needed and the
-checks work on any collection. A violated invariant turns the outcome into a failure, which puts
-it in `failures.json` with the query, the request, the response and the violation.
+The fuzzer no longer compares a response with a reference answer. Every iteration is one request:
+with probability `--mutate-rate` (default `0.4`, so 60% fresh / 40% mutation) the query is built by
+a mutation rule from a query already sent, otherwise it is freshly generated. There is no
+companion traffic: for a non-lifecycle run the executor sees exactly `--count` requests.
 
-Per response (`oracle_checks` counts the responses that were inspected):
+**The sent-query queue** (`queue.py`) records every query whose request was serialized and
+dispatched (or, in a dry run, would have been dispatched), in send order. It deduplicates by
+content-derived `query_id` (a repeated send updates the entry's counters), and `--queue-size` caps
+it with FIFO eviction (`0` keeps every sent query). Selection is FIFO round-robin: `choose()` takes
+the oldest entry and rotates it to the back, so the run visits every queued query once per cycle.
+`choose()` is the single seam for the planned metric-based weighting; the storage order stays FIFO.
 
-| Invariant | What it means |
+**The mutation rules** (`mutations.py`, built on the pure `transforms.py` deltas) only produce
+requests the same backend can answer. A rule is offered only when its guard holds, the chosen rule
+is normalized through `QueryGenerator.finalize()` (parameter binding plus a fresh content id), and
+the engine serializes the child before accepting it. If no rule applies, or every candidate fails
+to serialize, the iteration falls back to fresh generation and `mutation_fallbacks` records it.
+
+**Negative probes are never mutation parents.** Their expected refusal is tied to the exact invalid
+shape -- for example `rrf.k = 0` on a hybrid request -- so collapsing the hybrid or redrawing the
+limit would leave `negative`/`expected_status` claiming a refusal the new request no longer
+deserves. The queue still records them (they were sent), but `choose()` skips them and
+`MutationRegistry` rejects them as a second line of defence.
+
+| Rule | Delta |
 | --- | --- |
-| `ordering` | results are sorted by score within each query block (similarity descending, distance ascending) |
-| `row_count` | a page is never longer than `limit`; an unfiltered, unpaginated, un-ranged, un-ranged search over a profiled collection returns exactly `min(row_count, limit)` rows; a scalar query with `limit = 0` returns every row |
-| `filter_not_satisfied` | every returned row satisfies the filter that was asked for (evaluated client-side) |
-| `range_bounds` | a range search returns only scores inside `[radius, range_filter]` (similarity metrics only; the distance direction has not been measured here) |
-| `batch_grouping` | a multi-vector response splits into `nq` equal, internally ordered blocks |
-| `group_count` | a grouped response returns at most `limit` groups (limit counts groups, per query block) |
-| `group_size_bound` | a group never exceeds `group_size` rows; strict mode over a profiled, unfiltered collection returns exactly `min(group_size, group cardinality)` |
-| `group_ordering` | rows inside a group stay in metric order |
-| `order_by_groups` | groups run in the order `orderByFields` asks for (strict mode, the mode it was measured in) |
-| `hybrid_row_count` | a hybrid page is at most the post-rerank limit (or the deduplicated union when the limit was left out) |
-| `hybrid_ordering` | hybrid distances (the rerank scores) come back descending |
-| `query_group_unique` | a grouped query returns one row per distinct group key |
-| `query_aggregate_value` | `count(*)` equals the profile's group cardinality (or the collection size without grouping); `sum`/`avg`/`min`/`max` are recomputed exactly when ungrouped and bounded by the column's range when grouped |
-| `query_ordering` | rows (or groups) come back in the order `orderByFields` asked for |
-| `search_agg_shape` | a faceted response carries `nq` non-negative `aggTopks` whose sum is the bucket count, one bucket block per query vector, well-formed bucket keys, and an empty `subGroups` when no nested level was asked for |
-| `search_agg_bucket_bound` | a level returns at most `size` buckets |
-| `search_agg_key_unique` | bucket keys are unique within a block and named in the requested order |
-| `search_agg_count_bound` | a bucket's `count` never exceeds the profiled cardinality of its key (the smallest of the key fields' cardinalities when there are several) |
-| `search_agg_metric` | every requested alias is present; a `count` metric equals the bucket count; `sum == avg * count`; `min <= avg <= max` |
-| `search_agg_hits` | a bucket returns `min(count, topHits.size)` hits, unique by primary key, carrying the bucket's key values, ordered by the requested (lexicographic) sort or by score when none was asked for |
-| `search_agg_order` | the bucket sequence follows `order` (`_key` or a metric alias), ascending or descending |
-| `analyzer_shape` | one `results` entry per input text, a `tokens` list per entry, a string `token` per token, detail fields exactly when `withDetail` was asked for, a non-negative hash exactly when `withHash` was asked for, and no tokens for an empty input |
-| `analyzer_offsets` | `0 <= startOffset <= endOffset <= len(text.encode("utf-8"))` and non-negative `position`/`positionLength`; offsets are UTF-8 byte offsets, and overlapping tokens are legal |
-| `fts_containment` | every returned BM25 id is in the profiled token-union of the query's tokens |
-| `fts_row_count` | with no filter/offset and nq=1, the page length equals `min(limit, df)` where `df` is the token-union size |
-| `fts_set_equality` | once `limit >= df`, the returned id set equals the profiled token-union set |
-| `text_match_containment` | every returned TEXT_MATCH id is in the profiled union of the analysed query tokens |
-| `text_match_set_equality` | with no scalar filter/offset and a page covering `df`, the returned id set equals that union |
-| `phrase_match_containment` | every PHRASE_MATCH id is in the adjacent-pair set for slop 0, and in the token union for larger slop |
-| `phrase_match_set_equality` | slop 0, no scalar filter/offset and a page covering `df`: the returned id set equals the adjacent-pair set |
+| `filter_rewrite` | replace the filter tree with a semantics-preserving rewrite (double negation, operand swap, De Morgan, IN expansion) |
+| `template_to_literal` | drop `filter_template` and send the same filter as inline literals |
+| `limit_decrement` | ask for one row less on an unpaged plain query |
+| `unpaginate` | drop `offset` and widen `limit` to include the old window |
+| `group_unpaginate` | the same window operation on a grouped search |
+| `ungroup` | drop the grouping and widen `limit` by `group_size` |
+| `query_group_unpaginate` | the window operation on a grouped scalar query; no ordering required |
+| `search_to_query` | replay a filtered search as the scalar-query twin with `limit = 0` |
+| `hybrid_collapse` | replay one dense hybrid sub-request as a plain vector search |
+| `search_agg_to_query_agg` | replay a faceted search as the scalar-query grouping that recomputes it |
+| `analyzer_toggle_detail` / `_hash` | flip one analyzer output flag without changing the text |
+| `fts_unpaginate` | drop the BM25 page offset |
+| `fts_to_text_match` | rewrite a BM25 query as the same `TEXT_MATCH` scalar query |
+| `vector_perturb` | change one coordinate of the query vector |
+| `filter_redraw` | redraw a filter leaf from the profiled scalar fields |
 
-Cross response (`--oracle-rate`, default `0.1`, is the share of queries that also sends one
-companion request; the companions are not charged to `--count`):
-
-| Invariant | What it means |
-| --- | --- |
-| `prefix` | `limit=k` is a prefix of `limit=k+1`, block by block -- only for a backend that declares an exact top-k; Milvus's AUTOINDEX is approximate and declares the relation unstable, so the check stays silent |
-| `offset_window` | `offset=k, limit=m` equals rows `k .. k+m` of `limit=k+m` with no offset, block by block |
-| `fts_text_match_equivalence` | with the same filter, BM25 ids equal the ids of a `TEXT_MATCH` query over the same text; exact when the BM25 page covers the set and no offset is used |
-| `filter_equivalence` | a filter and a semantics-preserving rewrite (double negation, operand swap, De Morgan, IN expansion) select the same ids |
-| `search_query_subset` | every id a filtered vector search returns is selected by the same filter on the scalar-query endpoint; the companion asks for all matching ids with `limit=0` |
-| `group_consistency` | each group's rows keep the ungrouped result's relative order |
-| `group_offset_window` | a paged grouped query equals the same *group* window of the unpaginated grouped order |
-| `hybrid_subset` | every hybrid id appears in some sub-request's result (subs replayed as plain searches) |
-| `hybrid_score_exact` | every hybrid distance equals the rerank formula recomputed client-side: `sum(1/(k+rank))` per list for `rrf`, `sum(w_i * s_i)` for `weighted` -- both verified row by row on the live instance |
-| `query_offset_window` | a paged grouped query equals the same *group* window of the wider request (only asserted when the query is ordered, since an unordered group order need not be stable) |
-| `template_equivalence` | a filter sent as `exprParams` values returns exactly the same rows as its inline spelling (ids in order for a search, rows as a multiset for a query) |
-| `search_agg_matches_query` | when every bucket holds its whole group (one key, no nested level, a profiled key column, a page at least as wide as the key space and a per-bucket window at least as large as the biggest group), the same grouping recomputed on `/entities/query` agrees with every bucket's `count` and with each replayed metric |
-| `analyzer_detail_equivalence` | toggling `withDetail` leaves the token sequence unchanged (the flag only adds offset/position fields) |
-| `analyzer_hash_equivalence` | toggling `withHash` leaves the token sequence unchanged |
-| `analyzer_repeatability` | the identical request returns identical token objects (including detail fields/hashes when requested) |
-| `fts_offset_window` | a paged BM25 query equals rows `k .. k+m` of the same query without an offset |
-
-Two things this section is careful about, because both produced false alarms before they were
-understood -- the details are in `scripts/probe_milvus_batch_grouping.py`:
-
-* **A multi-vector response is blocks, not one list.** The flat response restarts at every block
-  boundary, so ordering, prefix and window relations are checked per block. Comparing them flat
-  reported 19 "violations" in a live run that were all artefacts of the wire format. The grouped
-  family learned the same lesson on its first live run (`output/fuzz-m1/20261020T065311Z-random/NOTE.md`):
-  its checks run per query block, and a non-strict batch stays silent because its block
-  boundaries are not in the response.
-* **A range search hides its block boundaries.** How many rows a query vector matches depends on
-  the vector itself (measured 2/3/4 rows for three vectors over one range), so the flat length
-  need not even divide by `nq`. The grouping and cross-response checks stay silent there rather
-  than guessing a split.
-
-The hybrid family's exact-score checks are only run when every sub-request is replayable. A BM25
-text sub-request was believed unreplayable because a plain search with text data answered `1100`
--- that was a false negative (corrected 2026-10-21): the `1100` came from a non-BM25
-`metric_type`, and the search endpoint does accept text data against a BM25 field. Until the text
-path is wired into the oracle (P2), a hybrid query containing a text sub still gets the
-per-response checks but not the replay-based ones -- silence rather than a partial accusation.
-
-Set `--oracle-rate 0` to run without companion traffic; the per-response checks are free and still
-run.
+These are the deltas the old companion requests used to send; the comparison-only guards (for
+example "the backend's group order must be stable across two requests") are deliberately not part
+of the mutation rule. The archive records `generation` on every outcome (`mode`, `rule`,
+`parent_id`), and the summary reports `generation_counts`, `mutation_rule_counts`,
+`mutation_fallbacks` and `sent_queue`.
 
 ### Coverage-guided operation
 
-Coverage-guided operation accepts newline-delimited JSON from an external coverage collector using `--coverage-file`. Each line can contain `{"query_id":"...","edges":["module:edge", ...]}`. IDs are stable for the same generated query. During a run, queries that discover new edges/features enter the seed corpus; later iterations sometimes mutate a corpus seed and sometimes generate a fresh query. Without server instrumentation, the built-in feedback is only a query-feature novelty signal; it must not be interpreted as database code coverage.
+Coverage-guided operation accepts newline-delimited JSON from an external coverage collector using `--coverage-file`. Each line can contain `{"query_id":"...","edges":["module:edge", ...]}`. IDs are stable for the same generated query. During a run, queries that discover new edges/features enter the novelty set and drive the dimension scheduler; mutation parents come from the sent-query queue instead of the novelty corpus. Without server instrumentation, the built-in feedback is only a query-feature novelty signal; it must not be interpreted as database code coverage.
 
-Three scheduling rules keep the mutation budget pointed at shapes that can still teach something:
+Three scheduling rules keep the generated half of the workload pointed at shapes that can still
+teach something:
 
-* **Failed outcomes never become seeds.** A rejection is reported (and counted in
-  `vdb_code_counts`), but mutating a shape the backend already turned down concentrates the run on
-  the validator. Because the failed outcome does not mark its features as seen either, the same
-  shape stays eligible to be retained later if it succeeds.
-* **Rare features attract mutations.** Corpus choice is weighted by how rare each seed's features
-  are and how often that seed has already been picked, so pressure stays on the corners of the
-  input space instead of cycling through the same easy shape.
+* **Failed outcomes do not become novelty seeds.** A rejection is reported (and counted in
+  `vdb_code_counts`), but it does not feed the `DimensionScheduler`. It is still recorded in the
+  sent-query queue, because the queue records *sent* queries and the future weighting policy may
+  choose to skip it.
+* **The queue is FIFO today.** `choose()` walks sent queries in send order; the planned metric
+  weighting will replace that method when a meaningful per-query score exists.
 * **Optional axes decay when they stop paying off.** `DimensionScheduler` watches each axis
   (`offset`, `nq`, filter trees, `like`, `in`, `is null`, ceiling limits, random parameters). After
   a window of samples with no new signal its weight is halved down to a floor, and the generator
@@ -1174,7 +1131,7 @@ naming what it measures and whether it is read-only:
 | `probe_milvus_escapes.py` | the accepted escape table, its semantics, and that adapter-rendered literals are accepted |
 | `probe_milvus_surface.py` | which body fields and filter grammar are legal, and which are silently ignored |
 | `probe_milvus_offset.py` | `offset`/`limit` behaviour and the combined bound |
-| `probe_milvus_invariants.py` | the per-response invariants the oracle relies on |
+| `probe_milvus_invariants.py` | the per-response invariants the old oracle relied on (kept as measured facts) |
 | `probe_milvus_batch_grouping.py` | multi-vector responses are blocks in request order, and range searches hide block boundaries |
 | `probe_milvus_profile.py` | which endpoint profiles a collection cheaply (the scalar query endpoint, ~3 ms for 1000 rows) |
 | `probe_milvus_grouping{,2,3}.py` | the grouping wire facts on Milvus 3.0.3: `groupingField` is the only live spelling, limit counts groups, offset skips groups, `groupSize` is capped at the server's configured max, strict mode's page shape, orderBy semantics (facts in `output/FRAMEWORK.md` §3.2) |
@@ -1186,7 +1143,7 @@ naming what it measures and whether it is read-only:
 | `probe_milvus_analyzer_schema.py` | **write probe** (creates and drops `tmp_analyzer_*` collections): which create-schema key actually applies an analyzer -- `analyzer` is silently ignored, `analyzer_params` is the effective one (evidence in `output/m2_analyzer_schema_probe.txt`) |
 | `probe_milvus_fts.py` | the BM25 full-text-search surface on Milvus 3.0.3: accepted `data`/`annsField`/metric forms, union and additive-score behaviour, nq block shape, limit/offset, range bounds, LIKE-set equality, and the standard-vs-english analyzer split (evidence in `output/m2_fts_probe.txt`, facts in `output/FRAMEWORK.md` §3.9) |
 | `probe_milvus_text_match.py` | `TEXT_MATCH`/`PHRASE_MATCH` on an `enable_match` collection: prerequisites, case/token/OR semantics, stop words and stemming per analyzer, phrase slop (including the float-slop quirk), negation, scalar/FTS composition and the rejection matrix (evidence in `output/m2_text_match_probe.txt`, facts in `output/FRAMEWORK.md` §3.9-B) |
-| `probe_milvus_text_profile.py` | the closure the text oracles need: `run_analyzer` token -> ids predicts `TEXT_MATCH` and FTS sets exactly on both analyzers (evidence in `output/m2_text_profile_probe.txt`, facts in `output/FRAMEWORK.md` §3.11) |
+| `probe_milvus_text_profile.py` | the text-profile closure the old checks needed: `run_analyzer` token -> ids predicts `TEXT_MATCH` and FTS sets exactly on both analyzers (evidence in `output/m2_text_profile_probe.txt`, facts in `output/FRAMEWORK.md` §3.11) |
 | `prepare_fts_collection.py` | creates/seeds `vdbfuzz_p2_fts`: two analysed text fields (`text` standard, `text_en` english), both `enable_match` + BM25, 1200 documents with stop words, stems, punctuation and Chinese segments |
 | `repro_milvus_range_radius.py` | the server-side filtered range boundary: a `radius`-only range search with a scalar filter returns candidate rows below the radius, while an explicit `range_filter` (or no filter) is clean; replays the archived cases with `--from-run` |
 | `export_collection_rest.py` | exports a collection to JSONL through `/entities/query` (`outputFields: ["*"]`, offset paging); works around Attu's export failing on non-retrievable function-output fields such as `text_sparse` |
@@ -1196,14 +1153,12 @@ naming what it measures and whether it is read-only:
 
 Adapters are initial REST serializers, not version-negotiating SDKs. Query-family support differs by backend; unsupported combinations fail during serialization instead of silently becoming another query type. The Milvus preparation config supports a token and HTTP(S) endpoint; more advanced authentication and database-specific coverage collectors remain extension points.
 
-The oracle's own limits, stated so its silence is not mistaken for a clean bill of health: it
-checks relations the query implies, not stored expectations, so a wrong answer that is internally
-consistent passes. Only successfully answered requests are inspected, only the adapters that expose
-a response shape (rows, or a payload for a family whose answer is not rows -- Milvus today) can be
-checked, and each check skips the cases it cannot reason about -- an unexposed filter field, an
-unmeasured metric direction, a range search whose blocks cannot be split, a bucket window that
-truncated its group. Where a bound has not been measured on this instance, the check is left out
-rather than asserted.
+The fuzzer records what was sent and what came back; it no longer judges whether a successful
+answer is correct. A wrong-but-confident response therefore passes unless its backend code or HTTP
+status is an error. The measured facts and probe scripts remain in the repository as evidence, but
+they are not run by the fuzz loop. Mutation rules are guards, not proofs: the engine validates the
+serialized request, and a live rejection is still recorded as a finding rather than retried as a
+mutation failure.
 
 ```
 go tool covdata textfmt -i=/mnt/data/milvus-build/gocover -o /tmp/coverage.txt
